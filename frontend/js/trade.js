@@ -1,12 +1,13 @@
 import { api, $, $$, h, esc, inr, num, pct, cls, signed, ago, timeStr, toast, marketIcon, onLive, latestQuotes, makeChart } from "./ui.js";
 import { state } from "./app.js";
 
-let sel = localStorage.getItem("sabha.market") || "XAUUSD";
+let sel = localStorage.getItem("sabha.market") || "GOLD";
 let tf = localStorage.getItem("sabha.tf") || "1h";
 let cls_ = "all";
 
 export async function renderTrade(view, arg) {
   if (arg && state.byId[arg]) sel = arg;
+  if (!state.byId[sel]) sel = "GOLD";   // a market saved by an older version may be gone
   view.innerHTML = `
   <div class="trade">
     <section class="panel mlist">
@@ -99,7 +100,7 @@ export async function renderTrade(view, arg) {
     const d = await api(`/api/candles/${sel}?tf=${tf}&limit=700`);
     bars = d.candles.map((c) => ({ time: c.time, open: c.open, high: c.high, low: c.low, close: c.close }));
     candles.setData(bars);
-    $("#srcchip").textContent = d.source === "yahoo" ? "Yahoo Finance" : "Demo data";
+    $("#srcchip").textContent = d.source === "upstox" ? "Upstox live" : "Demo data";
     const sma = (n) => bars.map((b, i) => i < n - 1 ? null : { time: b.time, value: bars.slice(i - n + 1, i + 1).reduce((s, x) => s + x.close, 0) / n }).filter(Boolean);
     const show = $("#ov-sma").checked;
     sma20.setData(show ? sma(20) : []); sma50.setData(show ? sma(50) : []);
@@ -151,7 +152,7 @@ export async function renderTrade(view, arg) {
     const m = state.byId[sel], q = quotes[sel] || latestQuotes[sel];
     if (!q) return;
     const qty = +$("#oqty").value || 0, lev = Math.max(1, Math.min(+$("#olev").value || 1, m.max_leverage));
-    const fx = m.currency === "INR" ? 1 : (quotes.USDINR?.price || latestQuotes.USDINR?.price || 84) / (m.currency === "JPY" ? (quotes.USDJPY?.price || 150) : 1);
+    const fx = m.currency === "INR" ? 1 : m.currency === "JPY" ? (quotes.JPYINR?.price || latestQuotes.JPYINR?.price || 58) / 100 : (quotes.USDINR?.price || latestQuotes.USDINR?.price || 89);
     const notional = qty * q.price * fx;
     $("#osum").innerHTML = `<div class="kv">Notional value<b>${inr(notional)}</b></div><div class="kv">Margin needed<b>${inr(notional / lev)}</b></div>
       <div class="kv">Leverage<b>1:${lev}</b></div><div class="kv">Value of 1% move<b>${inr(notional * 0.01)}</b></div>`;
@@ -218,7 +219,7 @@ export async function renderTrade(view, arg) {
       <div class="range"><i style="left:${hi > lo ? ((last - lo) / (hi - lo)) * 100 : 50}%"></i></div>
       <div style="margin-top:10px">${fpairs.map(([k, v]) => `<div class="kv">${k}<b>${v}</b></div>`).join("")}
       <div class="kv">Asset class<b>${m.asset_class}</b></div><div class="kv">Sector<b>${esc(m.sector)}</b></div>
-      <div class="kv">Data<b>${f.source === "yahoo" ? "Yahoo Finance" : "demo"}</b></div></div>`;
+      <div class="kv">Data<b>${esc(f.source === "upstox" ? "Upstox" : f.source)}</b></div></div>`;
   }
 
   async function select(id) {

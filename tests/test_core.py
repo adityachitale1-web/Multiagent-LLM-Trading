@@ -21,7 +21,7 @@ from backend.strategies import READY_TEMPLATES, default_strategies, new_rule_str
 
 @pytest.fixture(scope="module")
 def df():
-    d, _ = FEED.candles("XAUUSD", "1d")
+    d, _ = FEED.candles("GOLD", "1d")
     return d.iloc[:-1].reset_index(drop=True)
 
 
@@ -141,7 +141,7 @@ def test_llm_path_with_stub(monkeypatch):
     monkeypatch.setattr(llm, "COS_LLM", Stub())
     d = DESKS["hybrid"]
     d.settings["pace"] = 0
-    rec = asyncio.run(d.run_cycle("XAUUSD", "test"))
+    rec = asyncio.run(d.run_cycle("GOLD", "test"))
     assert rec["action"] == "buy"
     assert all(a["brain"] == "stub" for a in rec["analysts"])
     assert rec["debate"]["delta"] == pytest.approx(0.0)

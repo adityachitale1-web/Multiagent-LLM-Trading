@@ -22,6 +22,7 @@ async function refreshHeader() {
   try {
     const s = await api("/api/status");
     state.status = s;
+    drawDataChip(s);
     const chip = $("#chip-brain span");
     chip.textContent = s.agent_brain === s.cos_brain ? s.agent_brain : `Agents: ${s.agent_brain} · COS: ${s.cos_brain}`;
     const acct = await api("/api/account/manual");
@@ -29,14 +30,19 @@ async function refreshHeader() {
   } catch (e) { console.warn(e); }
 }
 
-onLive((ev) => {
-  if (ev.type === "ticks" && ev.quotes.length) {
-    const demo = ev.quotes.some((q) => q.source === "demo");
-    const chip = $("#chip-data");
-    chip.classList.toggle("demo", demo);
-    chip.querySelector("span:last-child").textContent = demo ? "DEMO DATA (Yahoo unreachable)" : "LIVE · Yahoo Finance";
-  }
-});
+// Data chip: live Upstox prices, or demo data with a way to connect.
+function drawDataChip(s) {
+  const chip = $("#chip-data"), up = s.upstox || {};
+  const live = s.live;
+  chip.classList.toggle("demo", !live);
+  chip.style.cursor = live ? "default" : "pointer";
+  chip.querySelector("span:last-child").textContent = live
+    ? `LIVE · Upstox ${up.streaming ? "stream" : "polling"}`
+    : s.data_source === "demo" ? "DEMO DATA" : up.configured ? "DEMO DATA · Connect Upstox" : "DEMO DATA · add Upstox keys";
+  chip.title = live ? `Logged in to Upstox until ${new Date(up.expires_at * 1000).toLocaleString()}` + (up.last_error ? `\nLast error: ${up.last_error}` : "")
+    : up.configured ? "Click to log in to Upstox (needed once a day)" : "Put UPSTOX_API_KEY and UPSTOX_API_SECRET in .env, restart, then click here";
+  chip.onclick = () => { if (!live && up.configured && s.data_source !== "demo") location.href = "/api/upstox/login"; };
+}
 
 (async function init() {
   const m = await api("/api/markets");

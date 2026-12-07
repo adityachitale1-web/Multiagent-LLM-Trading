@@ -45,7 +45,7 @@ export async function renderStrategies(view) {
       <div class="panel" style="margin-top:14px"><div class="panel-h">Backtest & fit to market <span class="sub">fills at next bar open · Indian costs · test window used once</span></div>
         <div class="panel-b">
           <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">
-            <select id="btm">${state.markets.map((m) => `<option value="${m.id}" ${m.id === "XAUUSD" ? "selected" : ""}>${m.id} · ${esc(m.name)}</option>`).join("")}</select>
+            <select id="btm">${state.markets.map((m) => `<option value="${m.id}" ${m.id === "GOLD" ? "selected" : ""}>${m.id} · ${esc(m.name)}</option>`).join("")}</select>
             <select id="bttf">${state.timeframes.map((t) => `<option ${t === "1d" ? "selected" : ""}>${t}</option>`).join("")}</select>
             <label class="muted"><input type="checkbox" id="bttune" ${Object.keys(s.param_space || {}).length ? "checked" : "disabled"}> Let the AI tune settings</label>
             <label class="muted"><input type="checkbox" id="btwf"> Walk-forward</label>
@@ -65,7 +65,7 @@ export async function renderStrategies(view) {
       const r = await api(`/api/strategies/${s.id}/backtest`, { method: "POST", body: { market: $("#btm").value, tf: $("#bttf").value, tune: $("#bttune").checked, walk_forward: $("#btwf").checked } });
       const m = r.full.metrics, bh = r.buy_and_hold;
       const card = (k, v, fmt = num) => `<div class="metric"><small>${k}</small><b class="${cls(v)}">${fmt(v)}</b></div>`;
-      let html = `<div class="muted" style="margin-bottom:8px">${r.market} · ${r.tf} · ${r.bars} bars · ${r.source === "yahoo" ? "Yahoo Finance" : "demo data"} · round-trip cost ${num(r.round_trip_cost_bps, 1)} bps</div>
+      let html = `<div class="muted" style="margin-bottom:8px">${r.market} · ${r.tf} · ${r.bars} bars · ${r.source === "upstox" ? "Upstox" : "demo data"} · round-trip cost ${num(r.round_trip_cost_bps, 1)} bps</div>
         <div class="metrics">${card("Total return", m.total_return_pct, (v) => pct(v, 1))}${card("Sharpe", m.sharpe)}${card("Max drawdown", m.max_drawdown_pct, (v) => pct(v, 1))}${card("Trades", m.trades, (v) => v)}
         ${card("CAGR", m.cagr_pct, (v) => pct(v, 1))}${card("Sortino", m.sortino)}${card("Win rate", m.win_rate_pct, (v) => pct(v, 0).replace("+", ""))}${card("Buy & hold Sharpe", bh.sharpe)}</div>
         <div id="btchart" style="margin-top:10px"></div>`;

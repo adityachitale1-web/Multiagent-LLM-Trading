@@ -1,7 +1,7 @@
 # Sabha: a multi-agent LLM + algorithmic trading desk (paper money)
 
 Group 7 project for **AI in Finance**. Sabha is a web app in which a team of AI agents analyses
-NSE equities, commodities and forex on live prices, debates the evidence, and either gives the
+NSE equities, MCX commodities and NSE currency futures on live Upstox prices, debates the evidence, and either gives the
 user a signal or trades a **paper** account by itself. No real money is involved anywhere.
 
 ![AI desk](docs/screenshots/desk.png)
@@ -66,9 +66,37 @@ pip install -r requirements.txt
 python run.py
 ```
 
-Open **http://localhost:8000**. Out of the box it uses live Yahoo Finance prices and the
-**offline** agents (transparent rule-based reasoning, free, no key). If Yahoo can't be reached the
-app switches to a clearly labelled demo feed.
+Open **http://localhost:8000**. Until you connect Upstox (below) the app runs on a clearly labelled
+demo feed, with the **offline** agents (transparent rule-based reasoning, free, no key).
+
+### Live prices from Upstox (free)
+
+The app uses only Upstox's *data* APIs (no order APIs), so it needs no static IP and can never place
+a real order.
+
+1. Open an Upstox account if you don't have one, then go to
+   [Upstox developer apps](https://account.upstox.com/developer/apps) and create an app.
+2. Set its **redirect URL** to `http://127.0.0.1:8000/api/upstox/callback` exactly.
+3. Copy `.env.example` to `.env` and fill in `UPSTOX_API_KEY` and `UPSTOX_API_SECRET`. Keep `.env`
+   private (it is git-ignored); never paste the secret into chats or commits.
+4. Run `python run.py`, open the app and click the **DEMO DATA · Connect Upstox** chip at the top.
+   Log in on Upstox's page; you come back to the app and the chip turns to **LIVE · Upstox**.
+
+Upstox tokens expire every night (about 03:30 IST), so click the chip once each day. The token is
+stored only in `data/upstox_token.json` on your machine.
+
+What comes from Upstox: historical and intraday candles (5m, 15m, 1h, 1d), and live prices over
+Upstox's WebSocket stream (with `websocket-client` installed, as in `requirements.txt`; otherwise
+the app polls the quote API every couple of seconds). Commodities are the nearest MCX futures
+(gold, silver, crude oil, natural gas, copper) and forex is the nearest NSE currency futures
+(USD/INR, EUR/INR, GBP/INR, JPY/INR, plus EUR/USD, GBP/USD and USD/JPY), rolled two days before
+expiry. Paper market orders only fill while the real exchange is open; outside hours use limit or
+stop orders.
+
+Equity ratios for the fundamental analyst (P/E, ROE, growth, debt) are not part of Upstox's API.
+Put them in `data/fundamentals.json` if you have them, e.g.
+`{"RELIANCE": {"pe": 24.1, "roe": 0.09, "earnings_growth": 0.05, "debt_to_equity": 40}}`;
+without it, FUND uses the price-based value signal.
 
 ### Turning on the LLM agents
 
@@ -101,9 +129,12 @@ LLM code path with a stub model.
 * **Point-in-time**: decisions use closed bars only; orders fill at the next price; news is filtered
   to the decision time.
 * **Costs**: STT (0.1% each side delivery; 0.025% on intraday sells), stamp duty, exchange and SEBI
-  fees, GST, discount brokerage and 1–3 bps slippage. Commodities and FX use spread estimates.
-* **Data**: Yahoo NSE quotes can be delayed; commodities are COMEX/NYMEX futures in USD (MCX is not on
-  Yahoo); P&L is converted to INR at the live USD/INR rate.
+  fees, GST, discount brokerage and 1–3 bps slippage. MCX futures add commodities transaction tax
+  (0.01% on sells); NSE currency futures have no transaction tax.
+* **Data**: every market is on an Indian exchange via Upstox and priced in rupees, except the three
+  cross-currency pairs (P&L converted at the live USD/INR and JPY/INR futures). Futures history covers
+  the current contract only, so backtests on commodities and currencies are shorter than on stocks.
+  Exchange holidays are not modelled yet.
 * **Offline δ**: the rule-based researchers update linearly, which tends to give small δ values. The
   commutator matters most with real LLMs, where order effects are larger. Calibrate the threshold in
   Setup.

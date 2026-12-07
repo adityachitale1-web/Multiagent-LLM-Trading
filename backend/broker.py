@@ -16,7 +16,7 @@ from dataclasses import asdict, dataclass, field
 from . import config
 from .costs import cost_rate
 from .feed import FEED
-from .markets import get
+from .markets import get, is_open
 
 ACCOUNTS = ("hybrid", "algo", "manual")
 _FILE = config.DATA_DIR / "accounts.json"
@@ -166,6 +166,8 @@ class PaperBroker:
         m = get(market_id)
         if qty <= 0:
             raise BrokerError("Quantity must be positive")
+        if FEED.live() and not is_open(m):
+            raise BrokerError(f"{m.name} is closed right now. Place a limit or stop order; it fills when trading resumes.")
         leverage = max(1.0, min(float(leverage), m.max_leverage))
         with self._lock:
             a = self.accounts[name]

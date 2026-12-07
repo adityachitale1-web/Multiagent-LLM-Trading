@@ -14,7 +14,7 @@ import datetime as dt
 from dataclasses import dataclass
 
 from .feed import FEED
-from .markets import get
+from .markets import get, is_open
 
 
 @dataclass
@@ -54,6 +54,9 @@ def evaluate(account: dict, market_id: str, direction: int, conviction: float, a
     if same and (same[0]["qty"] > 0) == (direction > 0):
         check("No pyramiding", False, "already positioned in this direction")
         return RiskDecision("veto", 0, lev, None, None, ["Already holding this direction; no adding."], checks)
+    live = FEED.live()
+    if live and not check("Exchange open", is_open(m), "paper orders only fill while the real market trades"):
+        return RiskDecision("veto", 0, lev, None, None, [f"{m.name} is outside trading hours; no fill on a stale price."], checks)
     if m.asset_class == "equities" and settings.get("timeframe") != "1d":
         now_ist = dt.datetime.now(dt.timezone.utc) + dt.timedelta(hours=5, minutes=30)
         late = now_ist.time() >= dt.time(15, 10)

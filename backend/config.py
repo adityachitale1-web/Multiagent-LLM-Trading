@@ -23,9 +23,17 @@ def _load_dotenv() -> None:
 
 _load_dotenv()
 
-# Market data: "auto" tries Yahoo Finance and falls back to the demo feed per symbol;
-# "yahoo" forces Yahoo; "demo" forces the synthetic feed (offline development).
+# Market data: "auto" uses Upstox when you are logged in and the demo feed otherwise;
+# "upstox" uses Upstox only (no demo fallback); "demo" forces the synthetic feed (offline development).
 DATA_SOURCE = os.getenv("DATA_SOURCE", "auto").lower()
+
+# Upstox data APIs (free). Create an app at https://account.upstox.com/developer/apps with the
+# redirect URL below, then put its key and secret in .env. Tokens expire daily; log in from the app.
+UPSTOX_API_KEY = os.getenv("UPSTOX_API_KEY", "")
+UPSTOX_API_SECRET = os.getenv("UPSTOX_API_SECRET", "")
+UPSTOX_REDIRECT_URI = os.getenv("UPSTOX_REDIRECT_URI", "http://127.0.0.1:8000/api/upstox/callback")
+UPSTOX_ACCESS_TOKEN = os.getenv("UPSTOX_ACCESS_TOKEN", "")   # optional: paste a token instead of logging in
+UPSTOX_STREAM = os.getenv("UPSTOX_STREAM", "1") == "1"        # WebSocket ticks (needs websocket-client)
 
 # LLM providers. "anthropic" (Claude API), "ollama" (local open-weight model) or "offline"
 # (deterministic, template-based agents: no key needed, free, used for demos and tests).

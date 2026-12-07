@@ -29,14 +29,14 @@ from . import agents, config, indicators, risk
 from .broker import BROKER, BrokerError
 from .feed import FEED, TIMEFRAMES
 from .fundamentals import get_fundamentals
-from .markets import get
+from .markets import BY_ID, get
 from .news import NEWS
 from .store import STRATEGIES
 
 log = logging.getLogger(__name__)
 
 DEFAULT_SETTINGS = {
-    "markets": ["RELIANCE", "HDFCBANK", "XAUUSD", "USOIL", "USDINR", "EURUSD"],
+    "markets": ["RELIANCE", "HDFCBANK", "GOLD", "CRUDEOIL", "USDINR", "NIFTY50"],
     "timeframe": "1h",
     "strategies": ["tsmom", "reversal", "breakout"],
     "risk_per_trade": 1.0,           # % of equity at risk per trade
@@ -93,6 +93,8 @@ class Desk:
             except Exception:
                 saved = {}
         self.settings = {**DEFAULT_SETTINGS, **saved.get("settings", {})}
+        known = [m for m in self.settings.get("markets", []) if m in BY_ID]   # markets can change between versions
+        self.settings["markets"] = known or list(DEFAULT_SETTINGS["markets"])
         self.status = "paused"
         self.status_note = "Press Start to run the desk"
         self.last_bar: dict[str, int] = {}

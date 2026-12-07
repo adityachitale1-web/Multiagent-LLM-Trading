@@ -2,6 +2,6 @@ fastapi>=0.110
 uvicorn>=0.29
 pandas>=2.0
 numpy>=1.26
-yfinance>=0.2.50
+websocket-client>=1.6   # Upstox live price stream (without it the app polls)
 anthropic>=1.0
 pytest>=8.0

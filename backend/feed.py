@@ -1,8 +1,8 @@
 """Market data feed.
 
-Live prices come from Yahoo Finance through `yfinance` (free; NSE quotes can be delayed by a few
-minutes). When Yahoo cannot be reached, or DATA_SOURCE=demo, a synthetic feed with realistic
-volatility and trend regimes is used instead so the app always runs. Every response says which
+Live prices and candles come from Upstox (NSE, MCX and NSE currency futures; see upstox.py).
+Until you log in to Upstox, or with DATA_SOURCE=demo, a synthetic feed with realistic volatility
+and trend regimes is used instead so the app always runs. Every response says which
 source it came from, so the UI can label demo data clearly.
 """
 from __future__ import annotations
@@ -17,12 +17,12 @@ import numpy as np
 import pandas as pd
 
 from . import config
-from .markets import Market, get
+from .markets import MARKETS, Market, get
+from .upstox import UPSTOX, AuthError
 
 log = logging.getLogger(__name__)
 
 TIMEFRAMES = {"5m": 300, "15m": 900, "1h": 3600, "1d": 86400}
-_YF_PERIOD = {"5m": "30d", "15m": "60d", "1h": "1y", "1d": "10y"}
 _TTL = {"5m": 20, "15m": 30, "1h": 60, "1d": 300}
 _ANNUAL_VOL = {"equities": 0.22, "commodities": 0.28, "forex": 0.08}
 
@@ -97,14 +97,21 @@ class _DemoSeries:
 
 
 class Feed:
-    def __init__(self) -> None:
+    def __init__(self, upstox=UPSTOX) -> None:
         self._lock = threading.Lock()
         self._cache: dict[tuple[str, str], tuple[float, pd.DataFrame, str]] = {}
         self._demo: dict[tuple[str, str], _DemoSeries] = {}
-        self._yahoo_ok: bool | None = None if config.DATA_SOURCE == "auto" else (config.DATA_SOURCE == "yahoo")
-        self._yahoo_fail_at = 0.0
+        self.up = upstox
+        self.errors: dict[str, str] = {}      # market id -> last Upstox error
 
     # -------------------------------------------------------------- public
+    def live(self) -> bool:
+        """True when prices come from Upstox."""
+        return config.DATA_SOURCE != "demo" and self.up.connected
+
+    def source_label(self) -> str:
+        return "upstox" if self.live() else "demo"
+
     def candles(self, market_id: str, tf: str = "1h") -> tuple[pd.DataFrame, str]:
         """Return (bars, source). Bars have columns time (unix s, UTC), open, high, low, close, volume."""
         if tf not in TIMEFRAMES:
@@ -113,28 +120,32 @@ class Feed:
         key = (m.id, tf)
         with self._lock:
             hit = self._cache.get(key)
-            if hit and time.time() - hit[0] < _TTL[tf]:
-                return hit[1], hit[2]
+            if hit and time.time() - hit[0] < _TTL[tf] and (hit[2] == "upstox") == self.live():
+                return self._with_last_price(m, hit[1], hit[2]), hit[2]
         df, src = None, "demo"
-        if self._use_yahoo():
-            df = self._yahoo(m, tf)
-            if df is not None and len(df) > 30:
-                src = "yahoo"
-            else:
-                df = None
+        if self.live():
+            df = self._upstox(m, tf)
+            if df is not None:
+                src = "upstox"
+            elif config.DATA_SOURCE == "upstox":
+                raise RuntimeError(f"Upstox data unavailable for {m.id}: {self.errors.get(m.id)}")
         if df is None:
             df = self._demo_bars(m, tf)
         with self._lock:
             self._cache[key] = (time.time(), df, src)
-        return df, src
+        return self._with_last_price(m, df, src), src
 
     def quote(self, market_id: str) -> dict:
+        m = get(market_id)
         df, src = self.candles(market_id, "5m")
         d1, _ = self.candles(market_id, "1d")
         last = float(df["close"].iloc[-1])
         prev_close = float(d1["close"].iloc[-2]) if len(d1) > 1 else float(df["open"].iloc[0])
+        if src == "upstox":
+            lp = self._last_price(m)
+            if lp and lp.get("cp"):
+                prev_close = float(lp["cp"])
         day = df[df["time"] >= int(df["time"].iloc[-1]) - 86400]
-        m = get(market_id)
         return {
             "id": m.id, "price": round(last, m.decimals + 1), "change": last - prev_close,
             "change_pct": (last / prev_close - 1) * 100 if prev_close else 0.0,
@@ -145,42 +156,72 @@ class Feed:
     def fx_to_inr(self, currency: str) -> float:
         if currency == "INR":
             return 1.0
-        usdinr = self.quote("USDINR")["price"]
-        if currency == "USD":
-            return usdinr
-        if currency == "JPY":
-            return usdinr / self.quote("USDJPY")["price"]
-        return usdinr
+        if currency == "JPY":                      # JPYINR is quoted per 100 yen
+            return self.quote("JPYINR")["price"] / 100
+        return self.quote("USDINR")["price"]       # USD
+
+    def clear_cache(self) -> None:
+        with self._lock:
+            self._cache.clear()
+        self.errors.clear()
+
+    def start_stream(self) -> None:
+        """Start Upstox's WebSocket stream for every market we can resolve (no-op without the SDK)."""
+        if not self.live():
+            return
+        keys = self._all_keys()
+        if keys:
+            self.up.start_stream(keys)
 
     # -------------------------------------------------------------- sources
-    def _use_yahoo(self) -> bool:
-        if self._yahoo_ok is False and config.DATA_SOURCE == "auto":
-            # retry Yahoo every 5 minutes after a failure
-            return time.time() - self._yahoo_fail_at > 300
-        return self._yahoo_ok is not False
-
-    def _yahoo(self, m: Market, tf: str) -> pd.DataFrame | None:
+    def _upstox(self, m: Market, tf: str) -> pd.DataFrame | None:
         try:
-            import yfinance as yf
+            df = self.up.candles(self.up.resolve(m.upstox), tf)
+            if len(df) < 2:
+                raise RuntimeError("no candles returned")
+            self.errors.pop(m.id, None)
+            return df
+        except AuthError as e:
+            self.up.last_error = str(e)
+            self.errors[m.id] = str(e)
+        except Exception as e:  # network, unknown instrument, rate limit...
+            log.warning("Upstox failed for %s %s: %s", m.id, tf, e)
+            self.errors[m.id] = str(e)
+            self.up.last_error = f"{m.id}: {e}"
+        return None
 
-            h = yf.Ticker(m.yahoo).history(period=_YF_PERIOD[tf], interval=tf, auto_adjust=True)
-            if h is None or h.empty:
-                raise RuntimeError("empty response")
-            h = h.rename(columns=str.lower)[["open", "high", "low", "close", "volume"]].dropna(
-                subset=["open", "high", "low", "close"])
-            h = h[(h["high"] >= h["low"]) & (h["close"] > 0)]
-            idx = pd.DatetimeIndex(h.index)
-            idx = idx.tz_localize("UTC") if idx.tz is None else idx.tz_convert("UTC")
-            h.insert(0, "time", (idx.asi8 // 10**9).astype("int64"))
-            h = h.drop_duplicates("time").reset_index(drop=True)
-            self._yahoo_ok = True
-            return h
-        except Exception as e:  # network blocked, ticker missing, rate limited...
-            log.warning("Yahoo failed for %s %s: %s", m.yahoo, tf, e)
-            if config.DATA_SOURCE == "auto":
-                self._yahoo_ok = False
-                self._yahoo_fail_at = time.time()
+    def _all_keys(self) -> list[str]:
+        keys = []
+        for x in MARKETS:
+            try:
+                keys.append(self.up.resolve(x.upstox))
+            except Exception as e:
+                self.errors[x.id] = str(e)
+        return keys
+
+    def _last_price(self, m: Market) -> dict | None:
+        """One batched LTP call covers every market (or the WebSocket stream, when it runs)."""
+        try:
+            key = self.up.resolve(m.upstox)
+            return self.up.ltp(list(dict.fromkeys([key, *self._all_keys()]))).get(key)
+        except Exception as e:
+            self.errors[m.id] = str(e)
             return None
+
+    def _with_last_price(self, m: Market, df: pd.DataFrame, src: str) -> pd.DataFrame:
+        """Fold the latest traded price into the forming bar, so prices move between candle refreshes."""
+        if src != "upstox" or df.empty:
+            return df
+        lp = self._last_price(m)
+        if not lp:
+            return df
+        df = df.copy()
+        i = df.index[-1]
+        p = float(lp["price"])
+        df.at[i, "close"] = p
+        df.at[i, "high"] = max(float(df.at[i, "high"]), p)
+        df.at[i, "low"] = min(float(df.at[i, "low"]), p)
+        return df
 
     def _demo_bars(self, m: Market, tf: str) -> pd.DataFrame:
         key = (m.id, tf)

@@ -2,11 +2,12 @@
 from __future__ import annotations
 
 import asyncio
+import html
 import logging
 from contextlib import asynccontextmanager
 
 from fastapi import FastAPI, HTTPException, WebSocket, WebSocketDisconnect
-from fastapi.responses import FileResponse
+from fastapi.responses import FileResponse, HTMLResponse, RedirectResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
@@ -19,6 +20,7 @@ from .fundamentals import get_fundamentals
 from .markets import ASSET_CLASSES, MARKETS, get
 from .news import NEWS
 from .store import STRATEGIES
+from .upstox import UPSTOX, UpstoxError
 from .strategies import READY_TEMPLATES, Strategy, new_rule_strategy
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
@@ -27,6 +29,7 @@ logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     task = asyncio.create_task(runner())
+    asyncio.get_running_loop().run_in_executor(None, FEED.start_stream)
     yield
     task.cancel()
 
@@ -89,7 +92,39 @@ async def fundamentals(mid: str):
 def status():
     return {"data_source": config.DATA_SOURCE, "agent_brain": llm.AGENT_LLM.label, "cos_brain": llm.COS_LLM.label,
             "agent_error": llm.AGENT_LLM.last_error, "cos_error": llm.COS_LLM.last_error,
-            "base_currency": config.BASE_CURRENCY, "paper_only": True}
+            "base_currency": config.BASE_CURRENCY, "paper_only": True,
+            "live": FEED.live(), "upstox": UPSTOX.status(), "data_errors": dict(list(FEED.errors.items())[:10])}
+
+
+# ------------------------------------------------------------------ Upstox login (data only)
+@app.get("/api/upstox/login")
+def upstox_login():
+    try:
+        return RedirectResponse(UPSTOX.login_url())
+    except UpstoxError as e:
+        return HTMLResponse(f"<p>{html.escape(str(e))}</p><p><a href='/'>Back to the app</a></p>", status_code=400)
+
+
+@app.get("/api/upstox/callback")
+async def upstox_callback(code: str = "", error: str = "", state: str = ""):
+    if not error and not UPSTOX.check_state(state):
+        error = "the login did not start from this app; click Connect Upstox again"
+    if error or not code:
+        return HTMLResponse(f"<p>Upstox login was cancelled or failed: {html.escape(error or 'no code')}.</p><p><a href='/'>Back</a></p>", 400)
+    try:
+        await asyncio.to_thread(UPSTOX.exchange_code, code)
+    except Exception as e:
+        return HTMLResponse(f"<p>Could not finish the Upstox login: {html.escape(str(e))}</p><p><a href='/'>Back</a></p>", 400)
+    FEED.clear_cache()
+    asyncio.get_running_loop().run_in_executor(None, FEED.start_stream)
+    return RedirectResponse("/#/trade")
+
+
+@app.post("/api/upstox/logout")
+def upstox_logout():
+    UPSTOX.logout()
+    FEED.clear_cache()
+    return status()
 
 
 class Providers(BaseModel):
@@ -278,7 +313,7 @@ async def from_text(b: TextIn):
 
 
 class BtIn(BaseModel):
-    market: str = "XAUUSD"
+    market: str = "GOLD"
     tf: str = "1d"
     tune: bool = False
     walk_forward: bool = False
