@@ -1,0 +1,40 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Sabha · Multi-agent LLM trading desk (paper)</title>
+  <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'><circle cx='16' cy='16' r='15' fill='%236c7bff'/><text x='16' y='22' font-size='16' text-anchor='middle' fill='white' font-family='Arial' font-weight='bold'>S</text></svg>" />
+  <link rel="stylesheet" href="/static/css/app.css" />
+  <script src="/static/vendor/lightweight-charts.standalone.production.js"></script>
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand">
+      <svg class="logo" viewBox="0 0 32 32"><defs><linearGradient id="lg" x1="0" x2="1"><stop offset="0" stop-color="#6c7bff"/><stop offset="1" stop-color="#9d6cff"/></linearGradient></defs>
+        <circle cx="16" cy="16" r="15" fill="url(#lg)"/><circle cx="10" cy="13" r="3" fill="#fff"/><circle cx="22" cy="13" r="3" fill="#fff"/><circle cx="16" cy="22" r="3" fill="#fff"/>
+        <path d="M10 13 L22 13 L16 22 Z" stroke="#fff" stroke-width="1.2" fill="none" opacity=".7"/></svg>
+      <div>Sabha<small>multi-agent trading desk</small></div>
+    </div>
+    <nav class="nav">
+      <a href="#/trade" data-r="trade">Trade</a>
+      <a href="#/desk" data-r="desk" class="desk-link">AI Desk</a>
+      <a href="#/strategies" data-r="strategies">Strategies</a>
+      <a href="#/results" data-r="results">Results</a>
+    </nav>
+    <div class="spacer"></div>
+    <span class="chip" id="chip-data"><span class="dot"></span><span>data</span></span>
+    <span class="chip" id="chip-brain" title="Which model the agents use">🧠 <span>brains</span></span>
+    <span class="chip paper">PAPER MONEY</span>
+    <div class="balance-box"><small>Manual paper balance</small><b class="mono" id="top-balance">—</b></div>
+  </header>
+  <main id="view"></main>
+  <footer>
+    <span>Paper trading only. Nothing here is investment advice; no real orders are ever sent.</span>
+    <span class="spacer"></span>
+    <span>Prices: Yahoo Finance (may be delayed) · News: Google News RSS</span>
+    <a href="https://www.tradingview.com/lightweight-charts/" target="_blank" rel="noopener">Charts by TradingView Lightweight Charts™</a>
+  </footer>
+  <script type="module" src="/static/js/app.js"></script>
+</body>
+</html>

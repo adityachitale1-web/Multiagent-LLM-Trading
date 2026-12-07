@@ -1,0 +1,339 @@
+"""HTTP + WebSocket API and static frontend. Run with:  python run.py"""
+from __future__ import annotations
+
+import asyncio
+import logging
+from contextlib import asynccontextmanager
+
+from fastapi import FastAPI, HTTPException, WebSocket, WebSocketDisconnect
+from fastapi.responses import FileResponse
+from fastapi.staticfiles import StaticFiles
+from pydantic import BaseModel
+
+from . import backtest, config, llm, strategy_ai, tuner
+from .broker import ACCOUNTS, BROKER, BrokerError
+from .costs import round_trip_bps
+from .desk import BUS, DEFAULT_SETTINGS, DESKS, runner
+from .feed import FEED, TIMEFRAMES
+from .fundamentals import get_fundamentals
+from .markets import ASSET_CLASSES, MARKETS, get
+from .news import NEWS
+from .store import STRATEGIES
+from .strategies import READY_TEMPLATES, Strategy, new_rule_strategy
+
+logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
+
+
+@asynccontextmanager
+async def lifespan(app: FastAPI):
+    task = asyncio.create_task(runner())
+    yield
+    task.cancel()
+
+
+app = FastAPI(title="Sabha: multi-agent LLM trading desk (paper)", lifespan=lifespan)
+FRONT = config.ROOT / "frontend"
+
+
+def _err(e: Exception, code: int = 400):
+    raise HTTPException(status_code=code, detail=str(e))
+
+
+# ------------------------------------------------------------------ markets & data
+@app.get("/api/markets")
+def markets():
+    return {"asset_classes": ASSET_CLASSES, "markets": [m.to_dict() for m in MARKETS], "timeframes": list(TIMEFRAMES)}
+
+
+@app.get("/api/quote/{mid}")
+async def quote(mid: str):
+    try:
+        return await asyncio.to_thread(FEED.quote, mid)
+    except KeyError as e:
+        _err(e, 404)
+
+
+@app.get("/api/quotes")
+async def quotes(ids: str = ""):
+    async def one(mid):
+        try:
+            return await asyncio.to_thread(FEED.quote, mid)
+        except Exception:
+            return None
+    res = await asyncio.gather(*(one(mid) for mid in (ids.split(",") if ids else [m.id for m in MARKETS])))
+    return [r for r in res if r]
+
+
+@app.get("/api/candles/{mid}")
+async def candles(mid: str, tf: str = "1h", limit: int = 600):
+    try:
+        df, src = await asyncio.to_thread(FEED.candles, mid, tf)
+    except (KeyError, ValueError) as e:
+        _err(e)
+    df = df.tail(limit)
+    return {"source": src, "candles": df[["time", "open", "high", "low", "close", "volume"]].to_dict("records")}
+
+
+@app.get("/api/news/{mid}")
+async def news(mid: str):
+    items, src = await asyncio.to_thread(NEWS.headlines, mid, 15)
+    return {"source": src, "items": items}
+
+
+@app.get("/api/fundamentals/{mid}")
+async def fundamentals(mid: str):
+    return await asyncio.to_thread(get_fundamentals, mid)
+
+
+@app.get("/api/status")
+def status():
+    return {"data_source": config.DATA_SOURCE, "agent_brain": llm.AGENT_LLM.label, "cos_brain": llm.COS_LLM.label,
+            "agent_error": llm.AGENT_LLM.last_error, "cos_error": llm.COS_LLM.last_error,
+            "base_currency": config.BASE_CURRENCY, "paper_only": True}
+
+
+class Providers(BaseModel):
+    agent: str | None = None
+    cos: str | None = None
+
+
+@app.post("/api/providers")
+def providers(p: Providers):
+    for v in (p.agent, p.cos):
+        if v and v not in ("anthropic", "ollama", "offline"):
+            _err(ValueError("provider must be anthropic, ollama or offline"))
+    llm.set_providers(p.agent, p.cos)
+    return status()
+
+
+# ------------------------------------------------------------------ paper trading
+@app.get("/api/account/{name}")
+async def account(name: str):
+    if name not in ACCOUNTS:
+        _err(KeyError(name), 404)
+    return await asyncio.to_thread(BROKER.snapshot, name)
+
+
+class OrderIn(BaseModel):
+    account: str = "manual"
+    market: str
+    side: str
+    qty: float
+    type: str = "market"
+    price: float | None = None
+    leverage: float = 1.0
+    stop: float | None = None
+    take_profit: float | None = None
+
+
+@app.post("/api/orders")
+async def place_order(o: OrderIn):
+    try:
+        get(o.market)
+        if o.side not in ("buy", "sell"):
+            raise BrokerError("side must be buy or sell")
+        if o.type == "market":
+            return await asyncio.to_thread(BROKER.market_order, o.account, o.market, o.side, o.qty, o.leverage,
+                                           o.stop, o.take_profit, "you")
+        if o.price is None:
+            raise BrokerError("price is required for limit and stop orders")
+        return await asyncio.to_thread(BROKER.place_pending, o.account, o.market, o.side, o.qty, o.type, o.price,
+                                       o.leverage, o.stop, o.take_profit, "you")
+    except (BrokerError, KeyError) as e:
+        _err(e)
+
+
+@app.delete("/api/orders/{account}/{oid}")
+def cancel(account: str, oid: str):
+    BROKER.cancel_order(account, oid)
+    return {"ok": True}
+
+
+@app.post("/api/positions/{account}/{pid}/close")
+async def close_pos(account: str, pid: str):
+    try:
+        return await asyncio.to_thread(BROKER.close_position, account, pid)
+    except BrokerError as e:
+        _err(e)
+
+
+class TpSl(BaseModel):
+    stop: float | None = None
+    take_profit: float | None = None
+
+
+@app.post("/api/positions/{account}/{pid}/tpsl")
+def tpsl(account: str, pid: str, b: TpSl):
+    try:
+        BROKER.set_tp_sl(account, pid, b.stop, b.take_profit)
+        return {"ok": True}
+    except BrokerError as e:
+        _err(e)
+
+
+@app.post("/api/account/{name}/reset")
+def reset(name: str):
+    BROKER.reset(name)
+    return {"ok": True}
+
+
+# ------------------------------------------------------------------ desks
+@app.get("/api/desk/{name}")
+def desk(name: str):
+    d = DESKS.get(name) or _err(KeyError(name), 404)
+    return d.public()
+
+
+@app.post("/api/desk/{name}/settings")
+def desk_settings(name: str, body: dict):
+    d = DESKS.get(name) or _err(KeyError(name), 404)
+    clean = {k: v for k, v in body.items() if k in DEFAULT_SETTINGS}
+    if "markets" in clean:
+        for mid in clean["markets"]:
+            get(mid)
+        if not clean["markets"]:
+            _err(ValueError("pick at least one market"))
+    if "timeframe" in clean and clean["timeframe"] not in TIMEFRAMES:
+        _err(ValueError("bad timeframe"))
+    if "strategies" in clean:
+        clean["strategies"] = [s for s in clean["strategies"] if STRATEGIES.get(s)]
+    d.settings.update(clean)
+    d.last_bar.clear()
+    d.save()
+    return d.public()
+
+
+@app.post("/api/desk/{name}/{action}")
+async def desk_action(name: str, action: str, market: str | None = None):
+    d = DESKS.get(name) or _err(KeyError(name), 404)
+    if action == "start":
+        d.status, d.status_note = "running", "Watching for new bars"
+        d.last_bar.clear()
+        await d.check_new_bars()
+    elif action == "pause":
+        d.status, d.status_note = "paused", "Paused by you"
+    elif action == "stop":
+        d.status, d.status_note = "paused", "Stopped: all desk positions closed"
+        for p in list(BROKER.snapshot(name)["positions"]):
+            BROKER.close_position(name, p["id"], "desk stopped")
+    elif action == "run":   # run one cycle now (a market, or every desk market)
+        for mid in ([market] if market else d.settings["markets"]):
+            d.enqueue(mid, "manual")
+    else:
+        _err(ValueError("action must be start, pause, stop or run"))
+    d.emit({"type": "desk_status", "status": d.status, "note": d.status_note})
+    return d.public()
+
+
+# ------------------------------------------------------------------ strategies
+@app.get("/api/strategies")
+def strategies():
+    return {"strategies": [s.to_dict() for s in STRATEGIES.all()], "templates": READY_TEMPLATES,
+            "functions": strategy_ai.rules.FUNCTION_NAMES, "guide": strategy_ai.GUIDE}
+
+
+class StratIn(BaseModel):
+    name: str = "My strategy"
+    spec: dict
+    source: str = "rules"
+    user_text: str = ""
+
+
+@app.post("/api/strategies")
+def create_strategy(b: StratIn):
+    s = new_rule_strategy(b.name, b.spec, b.source, b.user_text)
+    errs = s.validate()
+    if errs:
+        _err(ValueError("; ".join(errs)))
+    return STRATEGIES.put(s).to_dict()
+
+
+@app.put("/api/strategies/{sid}")
+def update_strategy(sid: str, b: StratIn):
+    old = STRATEGIES.get(sid) or _err(KeyError(sid), 404)
+    if old.source == "default":
+        _err(ValueError("Default strategies can't be edited; tune them or make a copy."))
+    s = new_rule_strategy(b.name, b.spec, old.source, old.user_text)
+    s.id = sid
+    errs = s.validate()
+    if errs:
+        _err(ValueError("; ".join(errs)))
+    return STRATEGIES.put(s).to_dict()
+
+
+@app.delete("/api/strategies/{sid}")
+def delete_strategy(sid: str):
+    STRATEGIES.delete(sid)
+    return {"ok": True}
+
+
+class TextIn(BaseModel):
+    text: str
+
+
+@app.post("/api/strategies/from-text")
+async def from_text(b: TextIn):
+    spec = await strategy_ai.from_text(b.text)
+    return spec
+
+
+class BtIn(BaseModel):
+    market: str = "XAUUSD"
+    tf: str = "1d"
+    tune: bool = False
+    walk_forward: bool = False
+
+
+@app.post("/api/strategies/{sid}/backtest")
+async def run_backtest(sid: str, b: BtIn):
+    s: Strategy = STRATEGIES.get(sid) or _err(KeyError(sid), 404)
+    m = get(b.market)
+    df, src = await asyncio.to_thread(FEED.candles, b.market, b.tf)
+    df = df.iloc[:-1].reset_index(drop=True)
+
+    def work():
+        out = {"source": src, "market": b.market, "tf": b.tf, "bars": len(df),
+               "round_trip_cost_bps": round_trip_bps(m.asset_class, b.tf)}
+        full = backtest.run(df, s, m.asset_class, b.tf)
+        out["full"] = full
+        out["buy_and_hold"] = backtest.buy_and_hold(df, m.asset_class, b.tf)["metrics"]
+        if b.tune and s.param_space:
+            t = tuner.tune(df, s, m.asset_class, b.tf)
+            out["tuning"] = t
+            lb = s.last_backtest or {}
+            lb.setdefault("tuned_params", {})[f"{b.market}|{b.tf}"] = t["best_params"]
+            s.last_backtest = lb
+        if b.walk_forward:
+            out["walk_forward"] = backtest.walk_forward(
+                df, s, m.asset_class, b.tf,
+                tuner=(lambda d, st, ac, tf, a, z: tuner.fit_window(d, st, ac, tf, a, z, trials=10)) if s.param_space else None)
+        lb = s.last_backtest or {}
+        lb["summary"] = {"market": b.market, "tf": b.tf, **{k: full["metrics"].get(k) for k in ("sharpe", "total_return_pct", "max_drawdown_pct", "trades")}}
+        s.last_backtest = lb
+        STRATEGIES.save()
+        return out
+    return await asyncio.to_thread(work)
+
+
+# ------------------------------------------------------------------ live stream
+@app.websocket("/ws")
+async def ws(sock: WebSocket):
+    await sock.accept()
+    q = BUS.subscribe()
+    try:
+        while True:
+            ev = await q.get()
+            await sock.send_json(ev)
+    except (WebSocketDisconnect, RuntimeError):
+        pass
+    finally:
+        BUS.unsubscribe(q)
+
+
+# ------------------------------------------------------------------ frontend
+app.mount("/static", StaticFiles(directory=FRONT), name="static")
+
+
+@app.get("/")
+def index():
+    return FileResponse(FRONT / "index.html")
