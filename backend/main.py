@@ -12,7 +12,7 @@ from fastapi.responses import FileResponse, HTMLResponse, RedirectResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
-from . import backtest, chat, config, llm, strategy_ai, tracing, tuner
+from . import backtest, chat, config, diagnose, llm, strategy_ai, tracing, tuner
 from .broker import ACCOUNTS, BROKER, BrokerError
 from .costs import round_trip_bps
 from .desk import BUS, DEFAULT_SETTINGS, DESKS, runner
@@ -23,7 +23,7 @@ from .news import NEWS
 from .store import STRATEGIES
 from .kite import KITE, KiteError
 from .upstox import UPSTOX, UpstoxError
-from .strategies import READY_TEMPLATES, Strategy, new_rule_strategy
+from .strategies import READY_TEMPLATES, SETTING_INFO, Strategy, new_rule_strategy, same_logic
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
 
@@ -352,6 +352,7 @@ async def desk_action(name: str, action: str, market: str | None = None):
 @app.get("/api/strategies")
 def strategies():
     return {"strategies": [s.to_dict() for s in STRATEGIES.all()], "templates": READY_TEMPLATES,
+            "setting_info": {k: {"label": v[0], "help": v[1]} for k, v in SETTING_INFO.items()},
             "functions": strategy_ai.rules.FUNCTION_NAMES, "guide": strategy_ai.GUIDE}
 
 
@@ -368,6 +369,10 @@ def create_strategy(b: StratIn):
     errs = s.validate()
     if errs:
         _err(ValueError("; ".join(errs)))
+    # saving the same thing twice (two clicks, or two "save" buttons in the chat) keeps one copy
+    twin = next((x for x in STRATEGIES.all() if x.source != "default" and x.name == s.name and same_logic(x, s)), None)
+    if twin:
+        return {**twin.to_dict(), "already_saved": True}
     return STRATEGIES.put(s).to_dict()
 
 
@@ -375,19 +380,35 @@ def create_strategy(b: StratIn):
 def update_strategy(sid: str, b: StratIn):
     old = STRATEGIES.get(sid) or _err(KeyError(sid), 404)
     if old.source == "default":
-        _err(ValueError("Default strategies can't be edited; tune them or make a copy."))
-    s = new_rule_strategy(b.name, b.spec, old.source, old.user_text)
+        _err(ValueError("Default strategies can't be edited. Save your changes as a copy instead."))
+    s = new_rule_strategy(b.name, {"builtin": old.builtin, "citation": old.citation, **b.spec}, old.source, b.user_text or old.user_text)
     s.id = sid
     errs = s.validate()
     if errs:
         _err(ValueError("; ".join(errs)))
+    if same_logic(old, s):            # only the name or notes changed: keep its test results
+        s.last_backtest = old.last_backtest
     return STRATEGIES.put(s).to_dict()
 
 
 @app.delete("/api/strategies/{sid}")
 def delete_strategy(sid: str):
     STRATEGIES.delete(sid)
+    for d in DESKS.values():          # a desk never keeps a strategy that no longer exists
+        if sid in d.settings.get("strategies", []):
+            d.settings["strategies"] = [x for x in d.settings["strategies"] if x != sid] or list(DEFAULT_SETTINGS["strategies"])
+            d.save()
     return {"ok": True}
+
+
+@app.delete("/api/strategies/{sid}/tuning")
+def clear_tuning(sid: str):
+    """Forget the AI-tuned settings, so every desk trades the strategy's own settings again."""
+    s = STRATEGIES.get(sid) or _err(KeyError(sid), 404)
+    if s.last_backtest:
+        s.last_backtest.pop("tuned_params", None)
+        STRATEGIES.save()
+    return s.to_dict()
 
 
 class TextIn(BaseModel):
@@ -405,37 +426,71 @@ class BtIn(BaseModel):
     tf: str = "1d"
     tune: bool = False
     walk_forward: bool = False
+    days: float = 0                    # test only the last N days (0 = all the history there is)
+    spec: dict | None = None           # test these settings instead of the saved ones (nothing is saved)
+    id: str | None = None
+    name: str = "My strategy"
 
 
-@app.post("/api/strategies/{sid}/backtest")
-async def run_backtest(sid: str, b: BtIn):
-    s: Strategy = STRATEGIES.get(sid) or _err(KeyError(sid), 404)
+async def _backtest(s: Strategy, b: BtIn, saved: Strategy | None) -> dict:
+    """Run one test. `saved` is the stored strategy to record the result on (None for a what-if test)."""
     m = get(b.market)
     df, src = await asyncio.to_thread(FEED.candles, b.market, b.tf)
     df = df.iloc[:-1].reset_index(drop=True)
 
     def work():
-        out = {"source": src, "market": b.market, "tf": b.tf, "bars": len(df),
-               "round_trip_cost_bps": round_trip_bps(m.asset_class, b.tf)}
-        full = backtest.run(df, s, m.asset_class, b.tf)
+        start = backtest.window_start(df, b.days)
+        whole = start == 0
+        span = float(df["time"].iloc[-1] - df["time"].iloc[start]) / 86400 if len(df) else 0.0
+        out = {"source": src, "market": b.market, "tf": b.tf, "bars": len(df) - start, "days": round(span, 1),
+               "days_asked": b.days, "round_trip_cost_bps": round_trip_bps(m.asset_class, b.tf)}
+        full = backtest.run(df, s, m.asset_class, b.tf, start=start)
         out["full"] = full
-        out["buy_and_hold"] = backtest.buy_and_hold(df, m.asset_class, b.tf)["metrics"]
-        if b.tune and s.param_space:
+        out["buy_and_hold"] = backtest.buy_and_hold(df, m.asset_class, b.tf, start=start)["metrics"]
+        out["warnings"] = diagnose.diagnose(s, df, None, start, full["metrics"].get("trades", 0))
+        if b.days and span < b.days * 0.9:
+            out["warnings"].append({"kind": "short_history", "text": f"You asked for {b.days:g} days, but only {span:.0f} days of "
+                                    f"{b.tf} history are available for {b.market}, so the test used all of it."})
+        if b.tune and s.param_space and whole:
             t = tuner.tune(df, s, m.asset_class, b.tf)
             out["tuning"] = t
-            lb = s.last_backtest or {}
-            lb.setdefault("tuned_params", {})[f"{b.market}|{b.tf}"] = t["best_params"]
-            s.last_backtest = lb
-        if b.walk_forward:
+            if saved is not None:
+                lb = saved.last_backtest or {}
+                lb.setdefault("tuned_params", {})[f"{b.market}|{b.tf}"] = t["best_params"]
+                saved.last_backtest = lb
+        if b.walk_forward and whole:
             out["walk_forward"] = backtest.walk_forward(
                 df, s, m.asset_class, b.tf,
                 tuner=(lambda d, st, ac, tf, a, z: tuner.fit_window(d, st, ac, tf, a, z, trials=10)) if s.param_space else None)
-        lb = s.last_backtest or {}
-        lb["summary"] = {"market": b.market, "tf": b.tf, **{k: full["metrics"].get(k) for k in ("sharpe", "total_return_pct", "max_drawdown_pct", "trades")}}
-        s.last_backtest = lb
-        STRATEGIES.save()
+        if saved is not None:
+            lb = saved.last_backtest or {}
+            lb["summary"] = {"market": b.market, "tf": b.tf, **{k: full["metrics"].get(k) for k in ("sharpe", "total_return_pct", "max_drawdown_pct", "trades")}}
+            saved.last_backtest = lb
+            STRATEGIES.save()
         return out
     return await asyncio.to_thread(work)
+
+
+@app.post("/api/strategies/test")
+async def test_strategy(b: BtIn):
+    """Test a strategy as it stands in the form, saved or not. With an id and no changes, the result is
+    also remembered on the saved strategy; otherwise nothing is stored."""
+    saved = STRATEGIES.get(b.id) if b.id else None
+    if b.spec is None:
+        s = saved or _err(KeyError(b.id or "strategy"), 404)
+    else:
+        base = {"builtin": saved.builtin, "citation": saved.citation} if saved else {}
+        s = new_rule_strategy(b.name, {**base, **b.spec}, saved.source if saved else "rules")
+        errs = s.validate()
+        if errs:
+            _err(ValueError("; ".join(errs)))
+    return await _backtest(s, b, saved if saved is not None and same_logic(saved, s) else None)
+
+
+@app.post("/api/strategies/{sid}/backtest")
+async def run_backtest(sid: str, b: BtIn):
+    s: Strategy = STRATEGIES.get(sid) or _err(KeyError(sid), 404)
+    return await _backtest(s, b, s)
 
 
 # ------------------------------------------------------------------ Ask Claude (chat panel)

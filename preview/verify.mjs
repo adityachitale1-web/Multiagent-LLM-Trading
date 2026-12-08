@@ -17,8 +17,8 @@ for (const { rule, error } of data.bad_rules) {
   check(`bad rule rejected: ${rule}`, !!msg === !!error, `js=${msg} py=${error}`);
 }
 for (const { text, spec } of data.descriptions) {       // the keyword reader, word for word
-  const js = parseOffline(text, data.templates);
-  for (const k of ["name", "long_entry", "long_exit", "short_entry", "short_exit", "allow_short", "stop_atr", "take_profit_r", "explanation"])
+  const js = parseOffline(text, data.templates, data.markets);
+  for (const k of ["name", "long_entry", "long_exit", "short_entry", "short_exit", "allow_short", "stop_atr", "take_profit_r", "explanation", "description", "type", "direction", "market", "tf", "not_used"])
     check(`keyword reader ${k}: ${text.slice(0, 40)}`, JSON.stringify(js[k] ?? null) === JSON.stringify(spec[k] ?? null), `js=${JSON.stringify(js[k])} py=${JSON.stringify(spec[k])}`);
   check(`keyword reader params: ${text.slice(0, 40)}`, JSON.stringify(js.params) === JSON.stringify(spec.params) && JSON.stringify(js.param_space) === JSON.stringify(spec.param_space), `js=${JSON.stringify(js.params)} py=${JSON.stringify(spec.params)}`);
 }
@@ -37,6 +37,14 @@ for (const c of data.cases) {
     const res = E.run(f, st, c.asset_class, c.tf);
     sameMetrics(`${name} metrics`, res.metrics, s.metrics);
     check(`${name} trades`, res.trades.length === Math.min(s.trades, 200), `js=${res.trades.length} py=${s.trades}`);
+    // warnings: same kinds, same bar counts per condition (the wording shows numbers a little differently: 2.0 and 2)
+    const warn = E.diagnose(st, f, null, 0, res.metrics.trades), slim = (w) => JSON.stringify(w.map((x) => [x.kind, x.side ?? null, x.bars ?? null, (x.parts || []).map((q) => q.bars)]));
+    check(`${name} warnings`, slim(warn) === slim(s.warnings), `js=${slim(warn)} py=${slim(s.warnings)}`);
+    const w0 = E.windowStart(f, c.tf !== "1d" ? 5 : 365);
+    check(`${name} recent window start`, w0 === s.recent.start, `js=${w0} py=${s.recent.start}`);
+    const recent = E.run(f, st, c.asset_class, c.tf, { start: w0 });
+    sameMetrics(`${name} recent window`, recent.metrics, s.recent.metrics);
+    check(`${name} recent warnings`, JSON.stringify(E.diagnose(st, f, null, w0, recent.metrics.trades ?? 0).map((x) => x.kind)) === JSON.stringify(s.recent.warnings), `py=${s.recent.warnings}`);
     const n = f.close.length, a = Math.floor(n * 0.8);
     sameMetrics(`${name} test window`, E.run(f, st, c.asset_class, c.tf, { start: a, end: n }).metrics, s.test_metrics);
     const wf = E.walkForward(f, st, c.asset_class, c.tf);

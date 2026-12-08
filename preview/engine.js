@@ -304,10 +304,29 @@ export function validate(expr, params = {}) {
 }
 
 // ---------------------------------------------------------------- strategies
+// both | long | short (a strategy saved before the Trade switch existed has only allow_short)
+export const directionOf = (s) => (["both", "long", "short"].includes(s.direction) ? s.direction : s.allow_short === false ? "long" : "both");
+// True where the bar range (ATR 14) is more than twice its own median over the last 100 bars.
+export function wildBars(f) {
+  const a = ind.atr(f, 14), usual = roll(a, 100, 20, median);
+  return a.map((v, i) => isNum(v) && isNum(usual[i]) && v > 2 * usual[i]);
+}
+// Drop every trade that would have opened on a wild bar; trades already open are left alone.
+export function skipWildEntries(raw, wild) {
+  const out = new Array(raw.length).fill(0);
+  let skipping = false, prev = 0;
+  for (let i = 0; i < raw.length; i++) {
+    const sg = Math.sign(raw[i]);
+    if (sg !== prev) skipping = sg !== 0 && wild[i];
+    out[i] = skipping ? 0 : raw[i];
+    prev = sg;
+  }
+  return out;
+}
 function ruleTarget(s, f, p) {
-  const n = f.close.length, none = new Array(n).fill(false);
-  const le = evaluate(s.long_entry, f, p), lx = s.long_exit ? evaluate(s.long_exit, f, p) : none;
-  const se = s.short_entry && s.allow_short !== false ? evaluate(s.short_entry, f, p) : none, sx = s.short_exit ? evaluate(s.short_exit, f, p) : none;
+  const n = f.close.length, none = new Array(n).fill(false), dir = directionOf(s);
+  const le = s.long_entry && dir !== "short" ? evaluate(s.long_entry, f, p) : none, lx = s.long_exit ? evaluate(s.long_exit, f, p) : none;
+  const se = s.short_entry && dir !== "long" ? evaluate(s.short_entry, f, p) : none, sx = s.short_exit ? evaluate(s.short_exit, f, p) : none;
   const pos = new Array(n).fill(0);
   let cur = 0;
   for (let i = 0; i < n; i++) {
@@ -334,8 +353,75 @@ const BUILTINS = {
 export function target(s, f, params = null) {
   const p = { ...s.params, ...(params || {}) };
   let out = s.kind === "builtin" ? BUILTINS[s.builtin](f, p) : ruleTarget(s, f, p);
-  if (s.allow_short === false) out = out.map((v) => Math.max(v, 0));
-  return out.map((v) => (Number.isNaN(v) ? 0 : Math.max(-1, Math.min(1, v))));
+  const dir = directionOf(s);
+  if (dir === "long") out = out.map((v) => Math.max(v, 0));
+  else if (dir === "short") out = out.map((v) => Math.min(v, 0));
+  out = out.map((v) => (Number.isNaN(v) ? 0 : Math.max(-1, Math.min(1, v))));
+  return s.vol_guard ? skipWildEntries(out, wildBars(f)) : out;
+}
+// Mirrors new_rule_strategy() in the backend: a full strategy record from a spec the form or the chat sends.
+export function strategyFromSpec(name, sp, source, userText = "", id = "u_" + Math.random().toString(16).slice(2, 10)) {
+  const builtin = Object.keys(BUILTINS).includes(sp.builtin) ? sp.builtin : null;
+  const direction = ["both", "long", "short"].includes(sp.direction) ? sp.direction : sp.allow_short === false ? "long" : "both";
+  return { id, name: name || "My strategy", description: sp.description || "", kind: builtin ? "builtin" : "rules", params: { ...(sp.params || {}) }, param_space: { ...(sp.param_space || {}) },
+    builtin, long_entry: sp.long_entry || "", long_exit: sp.long_exit || "", short_entry: sp.short_entry || "", short_exit: sp.short_exit || "",
+    allow_short: direction !== "long", stop_atr: sp.stop_atr === undefined ? 2.0 : sp.stop_atr, take_profit_r: sp.take_profit_r ?? null,
+    source, citation: builtin ? sp.citation || "" : "", user_text: userText, last_backtest: null, direction,
+    type: String(sp.type || "").slice(0, 80), market: String(sp.market || "").slice(0, 20), tf: String(sp.tf || "").slice(0, 4),
+    vol_guard: !!sp.vol_guard, cooldown: sp.cooldown !== false };
+}
+const LOGIC = ["kind", "builtin", "long_entry", "long_exit", "short_entry", "short_exit", "params", "direction", "stop_atr", "take_profit_r", "vol_guard", "cooldown"];
+export const sameLogic = (a, b) => LOGIC.every((k) => JSON.stringify(a[k] ?? null) === JSON.stringify(b[k] ?? null));
+
+// ---------------------------------------------------------------- warnings about a test (backend/diagnose.py)
+export function splitAnd(expr) {
+  const parts = [], re = /[()]|\band\b|\bor\b/g;
+  let depth = 0, last = 0, m;
+  while ((m = re.exec(expr))) {
+    if (m[0] === "(") depth++;
+    else if (m[0] === ")") depth--;
+    else if (depth === 0) {
+      if (m[0] === "or") return [expr.trim()];
+      parts.push(expr.slice(last, m.index).trim());
+      last = m.index + m[0].length;
+    }
+  }
+  parts.push(expr.slice(last).trim());
+  return parts.filter(Boolean);
+}
+const shown = (expr, p) => normalise(expr).replace(/\{(\w+)\}/g, (all, k) => (typeof p[k] === "number" ? String(p[k]) : all));
+export function diagnose(s, f, params, start, trades) {
+  const p = { ...s.params, ...(params || {}) }, bars = f.close.length - start, out = [], dir = directionOf(s);
+  const count = (expr) => evaluate(expr, f, p).slice(start).filter(Boolean).length;
+  if (s.kind !== "builtin") {
+    if (dir === "short" && !s.short_entry) out.push({ kind: "no_side", side: "short", text: "Trade is set to Short only, but this strategy has no short entry rule, so it can never trade." });
+    if (dir === "long" && !s.long_entry) out.push({ kind: "no_side", side: "long", text: "Trade is set to Long only, but this strategy has no long entry rule, so it can never trade." });
+    for (const [side, expr] of [["long", s.long_entry], ["short", s.short_entry]]) {
+      if (!expr || dir === (side === "long" ? "short" : "long")) continue;
+      if (count(expr)) continue;
+      const pieces = splitAnd(normalise(expr));
+      if (pieces.length > 1) {
+        const counts = pieces.map((x) => ({ rule: shown(x, p), bars: count(x) }));
+        const each = counts.map((c) => `${c.rule} on ${c.bars} bars`).join("; ");
+        if (counts.every((c) => c.bars)) out.push({ kind: "contradiction", side, bars, parts: counts,
+          text: `The ${side} entry was never true in these ${bars} bars. Each condition does happen on its own (${each}), but never on the same bar: the conditions contradict each other or are too strict together.` });
+        else out.push({ kind: "never", side, bars, parts: counts,
+          text: `The ${side} entry was never true in these ${bars} bars, because this never happened: ${counts.filter((c) => !c.bars).map((c) => c.rule).join(", ")}. (The rest: ${each}.)` });
+      } else out.push({ kind: "never", side, bars, parts: [{ rule: shown(expr, p), bars: 0 }], text: `The ${side} entry (${shown(expr, p)}) was never true in these ${bars} bars.` });
+    }
+  }
+  if (trades === 0 && !out.length) out.push({ kind: "no_trades", bars, text: `No trades in these ${bars} bars, so there is nothing to measure. Try a longer period, another market, or looser settings.` });
+  else if (trades > 0 && trades < 5) out.push({ kind: "few_trades", bars, text: `Only ${trades} trade${trades !== 1 ? "s" : ""} in this test. That is too few to judge the strategy: try a longer period.` });
+  return out;
+}
+// Index of the first bar inside the last `days` days (0 = all the history).
+export function windowStart(f, days) {
+  const t = f.time, n = t.length;
+  if (!days || days <= 0 || !n) return 0;
+  const cut = t[n - 1] - days * 86400;
+  let i = 0;
+  while (i < n && t[i] < cut) i++;
+  return i;
 }
 export function validateStrategy(s) {
   const errs = [];
@@ -401,6 +487,7 @@ export function run(f, strategy, assetClass, tf, { params = null, start = 0, end
   const { open: o, high: h, low: l, close: c, time: t } = f, a = ind.atr(f, 14);
   const buyC = costRate(assetClass, tf, "buy"), sellC = costRate(assetClass, tf, "sell");
   let units = 0, cash = 1, entryPx = null, stop = null, tp = null, entryT = null, blocked = 0, costsPaid = 0, turnover = 0, i = 0;
+  const cooldown = strategy.cooldown !== false;      // after a stop-out, wait for the signal to reset
   const curve = [], trades = [], s0 = Math.max(start, 1);
   const tradeTo = (targetUnits, px, ts, reason) => {
     const delta = targetUnits - units;
@@ -430,8 +517,8 @@ export function run(f, strategy, assetClass, tf, { params = null, start = 0, end
     const wantUnits = (want * Math.max(eqOpen, 0)) / o[i], curW = eqOpen > 0 ? (units * o[i]) / eqOpen : 0;
     if (Math.abs(want - curW) > 0.1 || (want === 0 && units !== 0) || Math.sign(want) !== Math.sign(curW)) tradeTo(wantUnits, o[i], t[i], "signal");
     if (units !== 0 && stop !== null) {
-      if (units > 0 && l[i] <= stop) { tradeTo(0, Math.min(o[i], stop), t[i], "stop"); blocked = 1; }
-      else if (units < 0 && h[i] >= stop) { tradeTo(0, Math.max(o[i], stop), t[i], "stop"); blocked = -1; }
+      if (units > 0 && l[i] <= stop) { tradeTo(0, Math.min(o[i], stop), t[i], "stop"); blocked = cooldown ? 1 : 0; }
+      else if (units < 0 && h[i] >= stop) { tradeTo(0, Math.max(o[i], stop), t[i], "stop"); blocked = cooldown ? -1 : 0; }
     }
     if (units !== 0 && tp !== null) {
       if (units > 0 && h[i] >= tp) tradeTo(0, Math.max(o[i], tp), t[i], "target");
