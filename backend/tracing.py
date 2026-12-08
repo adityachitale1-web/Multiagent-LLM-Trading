@@ -1,10 +1,11 @@
 """Optional LangSmith tracing for the desk's LangGraph runs.
 
-Off by default. To turn it on, put these in .env (never in code or a commit):
+Off until there is a key. The key goes in .env on your own machine (never in code or a commit);
+`python connect_langsmith.py` asks for it, tests it and writes it there:
 
     LANGSMITH_TRACING=true
     LANGSMITH_API_KEY=<your LangSmith key>
-    LANGSMITH_PROJECT=navtark            # optional, this is the default
+    LANGSMITH_PROJECT=navtark
 
 LangGraph reports to LangSmith by itself once those are set: every decision cycle becomes one trace,
 with a child run per node (frame, quant, fund, tech, news, reports, openings, debate_round, synthesis,
@@ -34,6 +35,8 @@ def _wanted() -> bool:
 
 
 NOTE = ""
+if _env("API_KEY") and not (_env("TRACING") or os.getenv("LANGCHAIN_TRACING_V2")):
+    os.environ["LANGSMITH_TRACING"] = "true"          # a key with no on/off line means "trace"
 if _wanted() and not _env("API_KEY"):
     # asked for, but no key: switch it off so the SDK does not spam the log with failed uploads
     for _k in ("LANGSMITH_TRACING", "LANGCHAIN_TRACING", "LANGCHAIN_TRACING_V2"):

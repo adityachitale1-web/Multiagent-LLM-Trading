@@ -51,6 +51,13 @@ def json_safe(o):
     return json.loads(json.dumps(o, default=lambda x: float(x) if isinstance(x, (np.floating, np.integer)) else str(x)))
 
 
+class CycleInput(TypedDict, total=False):
+    """What a run is started with. In LangGraph Studio this is the whole input form."""
+    market: str                  # a market id such as GOLD, RELIANCE or USDINR (default: the desk's first market)
+    tf: str                      # 5m, 15m, 1h or 1d (default: the desk's timeframe)
+    trigger: str                 # who asked for the run
+
+
 class CycleState(TypedDict, total=False):
     market: str
     tf: str
@@ -82,9 +89,10 @@ class CycleState(TypedDict, total=False):
     path: Annotated[list, operator.add]         # nodes in the order they ran
 
 
-def build(desk):
+def build(desk, checkpointer="memory"):
     """Compile the graph for one desk. Nodes are closures over the desk, which owns the speech
-    bubbles, agent status lights, settings and the paper account."""
+    bubbles, agent status lights, settings and the paper account. The app keeps checkpoints in memory;
+    pass checkpointer=None where the host supplies its own (LangGraph Studio does)."""
     hybrid = desk.name == "hybrid"
     view = lambda d: agents.View(**d)                                        # noqa: E731
     work = lambda s: desk._work[s["market"]]                                 # noqa: E731
@@ -94,12 +102,15 @@ def build(desk):
 
     # ---------------------------------------------------------------- frame
     async def frame(s: CycleState) -> dict:
-        m, tf = get(s["market"]), s["tf"]
+        market = s.get("market") or desk.settings["markets"][0]         # runs started outside the app may omit these
+        tf = s.get("tf") or desk.settings["timeframe"]
+        s = {**s, "market": market, "tf": tf}
+        m = get(market)
         df_all, src = await asyncio.to_thread(FEED.candles, s["market"], tf)
         df = df_all.iloc[:-1].reset_index(drop=True)   # decisions use CLOSED bars only
         if len(df) < 120:
             await desk.say("COS", f"Not enough {tf} history for {m.name} yet ({len(df)} bars).", kind="decision")
-            return {"enough": False, "path": ["frame"]}
+            return {"market": market, "tf": tf, "trigger": s.get("trigger") or "manual", "enough": False, "path": ["frame"]}
         price = float(df_all["close"].iloc[-1])
         acct = await asyncio.to_thread(BROKER.snapshot, desk.name)
         desk._work[s["market"]] = {"m": m, "df": df, "df_all": df_all, "acct": acct}
@@ -107,7 +118,8 @@ def build(desk):
                               f"{' (demo data)' if src == 'demo' else ''}. "
                        + ("Analysts, your reads please." if hybrid else "QUANT, run the strategies."),
                        to="ALL", kind="frame", market=s["market"])
-        return json_safe({"enough": True, "bar_time": int(df["time"].iloc[-1]), "price": price, "source": src,
+        return json_safe({"market": market, "tf": tf, "trigger": s.get("trigger") or "manual",
+                          "enough": True, "bar_time": int(df["time"].iloc[-1]), "price": price, "source": src,
                           "snapshot": indicators.snapshot(df), "path": ["frame"],
                           "position": next((p for p in acct["positions"] if p["market"] == s["market"]), None)})
 
@@ -338,7 +350,7 @@ def build(desk):
         return {"record": rec, "path": ["record"]}
 
     # ---------------------------------------------------------------- wiring
-    g = StateGraph(CycleState)
+    g = StateGraph(CycleState, input_schema=CycleInput)
     g.add_node("frame", frame)
     g.add_node("quant", quant)
     g.add_node("reports", reports)
@@ -365,7 +377,7 @@ def build(desk):
     g.add_conditional_edges("risk", after_risk, ["exec", "record"])
     g.add_edge("exec", "record")
     g.add_edge("record", END)
-    return g.compile(checkpointer=InMemorySaver())
+    return g.compile(checkpointer=InMemorySaver() if checkpointer == "memory" else checkpointer)
 
 
 def mermaid(graph) -> str:

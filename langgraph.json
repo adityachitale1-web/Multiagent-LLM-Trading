@@ -1,0 +1,8 @@
+{
+  "dependencies": ["."],
+  "graphs": {
+    "hybrid_desk": "backend.studio:hybrid",
+    "algo_desk": "backend.studio:algo"
+  },
+  "env": ".env"
+}

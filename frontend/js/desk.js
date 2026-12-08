@@ -383,7 +383,7 @@ ${mode === "hybrid" ? `  weights θ        ${n(`LLM ${s.weights.llm} · algo ${s
         : `<p class="muted">Run a cycle (Run now) to see its checkpoints here.</p>`}
       ${g.tracing ? `<p class="muted" style="margin-top:10px">${g.tracing.langsmith
         ? `<b style="color:var(--up)">LangSmith tracing is on.</b> Each decision is sent to project <b>${esc(g.tracing.project)}</b>. <a href="${esc(g.tracing.url)}" target="_blank" rel="noopener">Open LangSmith</a>`
-        : `LangSmith tracing is off. ${esc(g.tracing.note || "")} To see every run step by step in LangSmith, add LANGSMITH_TRACING=true and LANGSMITH_API_KEY to your .env and restart (see the README).`}</p>` : ""}
+        : `LangSmith tracing is off. ${esc(g.tracing.note || "")} To see every run step by step in LangSmith, run python connect_langsmith.py once and restart the app (see the README).`}</p>` : ""}
       <details style="margin-top:8px"><summary class="muted" style="cursor:pointer">Mermaid source (paste into a report or README)</summary><pre class="code" style="white-space:pre-wrap">${esc(g.mermaid)}</pre></details>
       <div class="foot"><button class="btn" id="fl-close">Close</button></div>`);
     $("#fl-close", bg).onclick = () => bg.remove();

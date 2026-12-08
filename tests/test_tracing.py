@@ -57,3 +57,93 @@ def test_a_decision_is_uploaded_as_one_trace_with_a_run_per_node(tmp_path):
     nodes = [r["name"] for r in got["runs"] if r["parent"] == roots[0]["name"]]
     assert sorted(nodes) == sorted(got["path"])                    # one child run per node that ran
     assert "local-test-key" not in json.dumps(got["runs"])
+
+
+# ---------------------------------------------------------------- connect_langsmith.py
+def _stand_in(good_key: str):
+    """A local stand-in for LangSmith that accepts one key."""
+    import threading
+    from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+    class H(BaseHTTPRequestHandler):
+        def log_message(self, *a):
+            pass
+
+        def _send(self, code, obj):
+            data = json.dumps(obj).encode()
+            self.send_response(code)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(data)))
+            self.end_headers()
+            self.wfile.write(data)
+
+        def do_GET(self):
+            if self.path.startswith("/info"):
+                return self._send(200, {"version": "0.18.0", "batch_ingest_config": {
+                    "use_multipart_endpoint": True, "size_limit": 100, "size_limit_bytes": 20971520,
+                    "scale_up_nthreads_limit": 4, "scale_up_qsize_trigger": 1000, "scale_down_nempty_trigger": 4}})
+            ok = self.headers.get("x-api-key") == good_key
+            self._send(200 if ok else 401, [] if ok else {"detail": "Invalid token"})
+
+        def do_POST(self):
+            self.rfile.read(int(self.headers.get("Content-Length", 0)))
+            self._send(200, {})
+
+        do_PATCH = do_POST
+
+    server = ThreadingHTTPServer(("127.0.0.1", 0), H)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    return server
+
+
+def _connect(key: str, env_file: Path, port: int):
+    env = {**os.environ, "LANGSMITH_ENDPOINT": f"http://127.0.0.1:{port}", "NO_PROXY": "127.0.0.1,localhost"}
+    return subprocess.run([sys.executable, str(ROOT / "connect_langsmith.py"), "--env-file", str(env_file)], input=key + "\n",
+                          cwd=ROOT, env=env, capture_output=True, text=True, timeout=120)
+
+
+def test_connect_script_saves_a_working_key_without_printing_it(tmp_path):
+    server = _stand_in("good-key-123456")
+    env_file = tmp_path / ".env"
+    env_file.write_text("DATA_SOURCE=demo\nLANGSMITH_TRACING=true\nLANGSMITH_API_KEY=\nLANGSMITH_PROJECT=navtark\n")
+    out = _connect("good-key-123456", env_file, server.server_port)
+    server.shutdown()
+    assert out.returncode == 0, out.stdout + out.stderr
+    assert "good-key-123456" not in out.stdout + out.stderr
+    lines = env_file.read_text().splitlines()
+    assert "LANGSMITH_API_KEY=good-key-123456" in lines and "LANGSMITH_TRACING=true" in lines and "DATA_SOURCE=demo" in lines
+    assert sum(line.startswith("LANGSMITH_API_KEY=") for line in lines) == 1
+    assert json.loads(out.stdout.strip().splitlines()[-1])["connected"] is True
+
+
+def test_connect_script_saves_nothing_when_the_key_is_rejected(tmp_path):
+    server = _stand_in("good-key-123456")
+    env_file = tmp_path / ".env"
+    out = _connect("wrong-key", env_file, server.server_port)
+    server.shutdown()
+    assert out.returncode == 1 and not env_file.exists()
+    assert "did not accept" in out.stdout and "wrong-key" not in out.stdout
+
+
+def test_env_example_ships_no_key_and_git_ignores_env():
+    example = (ROOT / ".env.example").read_text().splitlines()
+    assert "LANGSMITH_API_KEY=" in example                         # present, and empty
+    assert ".env" in (ROOT / ".gitignore").read_text().split()
+    tracked = subprocess.run(["git", "ls-files"], cwd=ROOT, capture_output=True, text=True).stdout
+    if tracked:                                                    # in a git checkout: no key-shaped text anywhere
+        hits = subprocess.run(["git", "grep", "-l", "-E", "lsv2_(pt|sk)_[0-9a-f]{20,}"], cwd=ROOT, capture_output=True, text=True).stdout
+        assert hits.strip() == ""
+
+
+def test_studio_graphs_take_a_short_input_and_fill_in_the_rest(tmp_path):
+    code = ("import asyncio, json; from backend import studio; "
+            "out = asyncio.run(studio.algo.ainvoke({})); "
+            "print(json.dumps([out['market'], out['tf'], out['path'], sorted(studio.algo.get_input_jsonschema()['properties'])]))")
+    env = {**os.environ, "DATA_SOURCE": "demo", "NAVTARK_DATA_DIR": str(tmp_path), "LANGSMITH_TRACING": "false"}
+    out = subprocess.run([sys.executable, "-c", code], cwd=ROOT, env=env, capture_output=True, text=True, timeout=120)
+    assert out.returncode == 0, out.stderr
+    market, tf, path, form = json.loads(out.stdout.strip().splitlines()[-1])
+    assert market and tf and path[0] == "frame" and path[-1] == "record"
+    assert form == ["market", "tf", "trigger"]
+    cfg = json.loads((ROOT / "langgraph.json").read_text())
+    assert cfg["graphs"] == {"hybrid_desk": "backend.studio:hybrid", "algo_desk": "backend.studio:algo"}

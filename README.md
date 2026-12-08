@@ -172,32 +172,64 @@ Cost note: one hybrid cycle makes roughly 10–15 model calls per market (3 anal
 rounds and both commutator branches, and COS). All answers are cached on disk
 (`data/llm_cache.json`), so re-runs are free. Start with 1h bars and a few markets.
 
-### Watching the desk in LangSmith (optional)
+### The workflow on the LangChain site: LangSmith and LangGraph Studio
 
-[LangSmith](https://smith.langchain.com) is LangChain's tracing site. With it on, every decision the
-desk makes shows up there as one trace named like `Hybrid desk · GOLD 1h`, with a step for each node
-of the graph (frame, quant, fund, tech, news, reports, openings, debate_round, synthesis, cos, risk,
-exec, record), what went into the step and what it wrote, and how long it took. When the agents run
-on Claude or Ollama, each model call sits under the agent that made it, with its prompt and answer.
+[LangSmith](https://smith.langchain.com) is LangChain's site for watching LangGraph apps. The desk
+connects to it in two ways, and both need only your LangSmith API key on your own computer.
 
-1. In LangSmith, open **Settings > API Keys** and create a key.
-2. Add these lines to your `.env` (the file is git-ignored; never put the key in code or a commit):
+**1. Connect once**
 
-   ```
-   LANGSMITH_TRACING=true
-   LANGSMITH_API_KEY=<your key>
-   LANGSMITH_PROJECT=navtark
-   ```
+```bash
+python connect_langsmith.py
+```
 
-   If your LangSmith account is in the EU region, also add
-   `LANGSMITH_ENDPOINT=https://eu.api.smith.langchain.com`.
-3. Restart the app and press **Run now** on the AI Desk. Open LangSmith, **Tracing**, project
-   `navtark`. **Decision graph** on the AI Desk shows whether tracing is on.
+It asks for your key (create one in LangSmith under **Settings > API Keys**; typing is hidden), checks
+it with LangSmith, works out whether your account is in the US or EU region, writes the LangSmith
+lines to `.env` and sends one test trace. The lines it manages are the ones in `.env.example`:
 
-Each trace is tagged with the desk, market and timeframe (`desk:hybrid`, `market:GOLD`, `tf:1h`), so
-you can filter. Tracing sends the market snapshot, the agents' views and the paper orders of each
-cycle to LangSmith; nothing is sent unless you turn it on. If LangSmith cannot be reached the desk
-keeps working and only the upload is skipped.
+```
+LANGSMITH_TRACING=true
+LANGSMITH_API_KEY=            <- only this one is secret, and it lives only in your .env
+LANGSMITH_PROJECT=navtark
+```
+
+`.env` is git-ignored. Never put the key in `.env.example`, in code, or in a commit: anyone who can
+read the repository could then use your LangSmith account. With no key the app runs as usual and
+tracing stays off.
+
+**2. Traces: every decision, step by step**
+
+Start the app (`python run.py`) and press **Run now** on the AI Desk. In LangSmith open **Tracing**,
+project `navtark`. Every decision is one trace named like `Hybrid desk · GOLD 1h`, with a step for
+each node of the graph (frame, quant, fund, tech, news, reports, openings, debate_round, synthesis,
+cos, risk, exec, record), what went into the step, what it wrote, and how long it took. When the
+agents run on Claude or Ollama, each model call sits under the agent that made it, with its prompt
+and answer. Traces are tagged with the desk, market and timeframe (`desk:hybrid`, `market:GOLD`,
+`tf:1h`) so you can filter. **Decision graph** on the AI Desk shows whether tracing is on.
+
+**3. LangGraph Studio: the graph drawn and run on the LangChain site**
+
+```bash
+pip install -U "langgraph-cli[inmem]"          # once; needs Python 3.11 or newer
+langgraph dev --allow-blocking --no-reload
+```
+
+This serves the two desk graphs from your machine (`langgraph.json` lists them: `hybrid_desk` and
+`algo_desk`) and opens Studio in your browser at
+`https://smith.langchain.com/studio/?baseUrl=http://127.0.0.1:2024`. Studio draws the workflow,
+including the parallel analysts and the debate loop. Pick a graph, type an input such as
+`{"market": "GOLD"}` (`tf` and `trigger` are optional) and press Submit to watch a decision move
+through the nodes, with the state after every step. If port 2024 is busy the command prints the
+address it used instead. Safari blocks pages from talking to localhost; use Chrome, or add `--tunnel`.
+
+Studio runs are real desk cycles on paper money, but they keep their own paper accounts and settings
+in `data/studio`, so they do not disturb the app if it is running at the same time. They use demo
+prices unless `UPSTOX_ACCESS_TOKEN` is set in `.env`.
+
+What leaves your machine: with tracing on, the market snapshot, the agents' views and the paper
+orders of each cycle go to LangSmith. Nothing is sent without a key. If LangSmith cannot be reached
+the desk keeps working and only the upload is skipped. The `langgraph` command sends anonymous usage
+statistics to LangChain; set `LANGGRAPH_CLI_NO_ANALYTICS=1` to turn that off.
 
 ### Tests
 
@@ -209,7 +241,7 @@ These cover look-ahead (every strategy is recomputed on data cut at random bars 
 same signal), rule-language safety, NSE costs, next-bar-open fills, an offline desk cycle, the
 LLM code path with a stub model, the Ask Claude endpoint, a trader's own strategy reaching QUANT and
 COS, several manual positions per market, the LangGraph graph (shape, parallel step, debate loop,
-RISK routing, checkpoints), LangSmith tracing against a local stand-in server, and (with Node installed) that the preview's JavaScript
+RISK routing, checkpoints), LangSmith tracing and the connect script against a local stand-in server, the Studio graphs, and (with Node installed) that the preview's JavaScript
 engine gives the same signals and backtests as the Python backend.
 
 ## Design notes and limits
@@ -235,7 +267,8 @@ engine gives the same signals and backtests as the Python backend.
 backend/   FastAPI app: feed, news, fundamentals, indicators, rules, strategies, backtest, tuner,
            costs, risk, broker (paper), llm, agents, graph (the decision cycle as a LangGraph
            state graph), desk (runs the graph per market, streams speech to the UI), strategy_ai, main
-           chat (Ask Claude relay), upstox, tracing (optional LangSmith tracing)
+           chat (Ask Claude relay), upstox, tracing (LangSmith tracing), studio (graphs for
+           LangGraph Studio, listed in langgraph.json)
 frontend/  index.html + vanilla JS modules (trade, desk, strategies, results, chat) and CSS
 preview/   the page that runs inside Claude with no server: build.py assembles it from the same
            frontend; demo.js answers the API in the browser from recorded demo data; engine.js and
