@@ -29,10 +29,13 @@ import time
 from typing import Annotated, TypedDict
 
 import numpy as np
-from langgraph.checkpoint.memory import InMemorySaver
-from langgraph.graph import END, START, StateGraph
 
-from . import agents, indicators, risk
+from . import tracing  # noqa: F401  (first: reads .env before langgraph looks for LangSmith settings)
+
+from langgraph.checkpoint.memory import InMemorySaver  # noqa: E402
+from langgraph.graph import END, START, StateGraph  # noqa: E402
+
+from . import agents, indicators, risk  # noqa: E402
 from .broker import BROKER, BrokerError
 from .feed import FEED, TIMEFRAMES
 from .fundamentals import get_fundamentals

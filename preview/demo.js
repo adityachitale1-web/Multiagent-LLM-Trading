@@ -414,7 +414,7 @@ const routes = [
   }],
   ["POST", /^\/api\/positions\/(\w+)\/(\w+)\/tpsl$/, (m, b) => { const p = BROKER.accts[m[1]].positions.find((x) => x.id === m[2]) || fail("Position not found"); Object.assign(p, { stop: b.stop ?? p.stop, take_profit: b.take_profit ?? p.take_profit }); return { ok: true }; }],
   ["GET", /^\/api\/desk\/(\w+)$/, (m) => pub(DESKS[m[1]] || fail("Unknown desk"))],
-  ["GET", /^\/api\/desk\/(\w+)\/graph$/, (m) => ({ ...(D.graph?.[m[1]] || fail("Unknown desk")), last_cycle: null })],
+  ["GET", /^\/api\/desk\/(\w+)\/graph$/, (m) => ({ ...(D.graph?.[m[1]] || fail("Unknown desk")), tracing: null, last_cycle: null })],
   ["POST", /^\/api\/desk\/(\w+)\/settings$/, (m, b) => {
     const d = DESKS[m[1]] || fail("Unknown desk");
     const clean = Object.fromEntries(Object.entries(b).filter(([k]) => k in d.settings));

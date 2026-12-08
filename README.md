@@ -172,6 +172,33 @@ Cost note: one hybrid cycle makes roughly 10–15 model calls per market (3 anal
 rounds and both commutator branches, and COS). All answers are cached on disk
 (`data/llm_cache.json`), so re-runs are free. Start with 1h bars and a few markets.
 
+### Watching the desk in LangSmith (optional)
+
+[LangSmith](https://smith.langchain.com) is LangChain's tracing site. With it on, every decision the
+desk makes shows up there as one trace named like `Hybrid desk · GOLD 1h`, with a step for each node
+of the graph (frame, quant, fund, tech, news, reports, openings, debate_round, synthesis, cos, risk,
+exec, record), what went into the step and what it wrote, and how long it took. When the agents run
+on Claude or Ollama, each model call sits under the agent that made it, with its prompt and answer.
+
+1. In LangSmith, open **Settings > API Keys** and create a key.
+2. Add these lines to your `.env` (the file is git-ignored; never put the key in code or a commit):
+
+   ```
+   LANGSMITH_TRACING=true
+   LANGSMITH_API_KEY=<your key>
+   LANGSMITH_PROJECT=navtark
+   ```
+
+   If your LangSmith account is in the EU region, also add
+   `LANGSMITH_ENDPOINT=https://eu.api.smith.langchain.com`.
+3. Restart the app and press **Run now** on the AI Desk. Open LangSmith, **Tracing**, project
+   `navtark`. **Decision graph** on the AI Desk shows whether tracing is on.
+
+Each trace is tagged with the desk, market and timeframe (`desk:hybrid`, `market:GOLD`, `tf:1h`), so
+you can filter. Tracing sends the market snapshot, the agents' views and the paper orders of each
+cycle to LangSmith; nothing is sent unless you turn it on. If LangSmith cannot be reached the desk
+keeps working and only the upload is skipped.
+
 ### Tests
 
 ```bash
@@ -182,7 +209,7 @@ These cover look-ahead (every strategy is recomputed on data cut at random bars 
 same signal), rule-language safety, NSE costs, next-bar-open fills, an offline desk cycle, the
 LLM code path with a stub model, the Ask Claude endpoint, a trader's own strategy reaching QUANT and
 COS, several manual positions per market, the LangGraph graph (shape, parallel step, debate loop,
-RISK routing, checkpoints), and (with Node installed) that the preview's JavaScript
+RISK routing, checkpoints), LangSmith tracing against a local stand-in server, and (with Node installed) that the preview's JavaScript
 engine gives the same signals and backtests as the Python backend.
 
 ## Design notes and limits
@@ -208,7 +235,7 @@ engine gives the same signals and backtests as the Python backend.
 backend/   FastAPI app: feed, news, fundamentals, indicators, rules, strategies, backtest, tuner,
            costs, risk, broker (paper), llm, agents, graph (the decision cycle as a LangGraph
            state graph), desk (runs the graph per market, streams speech to the UI), strategy_ai, main
-           chat (Ask Claude relay), upstox
+           chat (Ask Claude relay), upstox, tracing (optional LangSmith tracing)
 frontend/  index.html + vanilla JS modules (trade, desk, strategies, results, chat) and CSS
 preview/   the page that runs inside Claude with no server: build.py assembles it from the same
            frontend; demo.js answers the API in the browser from recorded demo data; engine.js and

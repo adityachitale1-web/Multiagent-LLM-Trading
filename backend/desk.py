@@ -28,7 +28,7 @@ import time
 from collections import deque
 
 
-from . import agents, config, graph
+from . import agents, config, graph, tracing
 from .broker import BROKER
 from .feed import FEED
 from .graph import json_safe as _json_safe
@@ -144,7 +144,8 @@ class Desk:
         thread = f"{self.name}-{market_id}-{time.time_ns()}"
         try:
             out = await self.graph.ainvoke({"market": market_id, "tf": self.settings["timeframe"], "trigger": trigger},
-                                           {"configurable": {"thread_id": thread}})
+                                           tracing.run_config(self.name, "Hybrid desk" if self.name == "hybrid" else "Algorithmic desk",
+                                                              market_id, self.settings["timeframe"], trigger, thread))
             self.threads.append(thread)
             while len(self.threads) > KEEP_CYCLES:          # checkpoints are kept for the latest cycles only
                 self.graph.checkpointer.delete_thread(self.threads.pop(0))
@@ -165,7 +166,7 @@ class Desk:
     async def flow(self) -> dict:
         """The desk's graph and the step-by-step checkpoints of its latest cycle."""
         last = self.threads[-1] if self.threads else None
-        return {"engine": "LangGraph", "mermaid": graph.mermaid(self.graph), "nodes": [n for n in self.graph.get_graph().nodes if not n.startswith("__")],
+        return {"engine": "LangGraph", "tracing": tracing.status(), "mermaid": graph.mermaid(self.graph), "nodes": [n for n in self.graph.get_graph().nodes if not n.startswith("__")],
                 "last_cycle": {"thread": last, "steps": await graph.steps(self.graph, last)} if last else None}
 
     # ------------------------------------------------------------------ loop
