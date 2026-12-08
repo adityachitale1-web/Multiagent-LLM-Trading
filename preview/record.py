@@ -14,6 +14,8 @@ import sys
 import tempfile
 
 os.environ["DATA_SOURCE"] = "demo"
+os.environ["NAVTARK_SHARED_ENV"] = "0"          # recording the preview never sends traces
+os.environ["LANGSMITH_TRACING"] = "false"
 os.environ["AGENT_PROVIDER"] = os.environ["COS_PROVIDER"] = "offline"
 os.environ["NAVTARK_DATA_DIR"] = tempfile.mkdtemp()
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))

@@ -175,27 +175,22 @@ rounds and both commutator branches, and COS). All answers are cached on disk
 ### The workflow on the LangChain site: LangSmith and LangGraph Studio
 
 [LangSmith](https://smith.langchain.com) is LangChain's site for watching LangGraph apps. The desk
-connects to it in two ways, and both need only your LangSmith API key on your own computer.
+connects to it in two ways: traces of every decision, and LangGraph Studio.
 
-**1. Connect once**
+**1. The key**
 
-```bash
-python connect_langsmith.py
-```
+Nothing to set up: the repository carries a LangSmith key in `.env.shared`, committed on purpose by
+the repository owner, so tracing and Studio work straight after download. Settings are read in this
+order: the real environment, your own `.env` (git-ignored), then `.env.shared`.
 
-It asks for your key (create one in LangSmith under **Settings > API Keys**; typing is hidden), checks
-it with LangSmith, works out whether your account is in the US or EU region, writes the LangSmith
-lines to `.env` and sends one test trace. The lines it manages are the ones in `.env.example`:
-
-```
-LANGSMITH_TRACING=true
-LANGSMITH_API_KEY=            <- only this one is secret, and it lives only in your .env
-LANGSMITH_PROJECT=navtark
-```
-
-`.env` is git-ignored. Never put the key in `.env.example`, in code, or in a commit: anyone who can
-read the repository could then use your LangSmith account. With no key the app runs as usual and
-tracing stays off.
+* Anyone who can read this repository can use that key. **Before the repository is made public or
+  shared more widely, delete the key in LangSmith (Settings > API Keys) and remove `.env.shared`.**
+  The old key stays in git history, which is why deleting it in LangSmith is the step that matters.
+* To switch tracing off on your machine, put `LANGSMITH_TRACING=false` in your `.env`.
+* To send traces to your own LangSmith account instead, run `python connect_langsmith.py`. It asks
+  for your key (typing is hidden), checks it with LangSmith, works out whether your account is in
+  the US or EU region, and writes the lines to your `.env`, which wins over `.env.shared`.
+* The tests and the preview build never read `.env.shared` and never send traces.
 
 **2. Traces: every decision, step by step**
 
@@ -227,7 +222,7 @@ in `data/studio`, so they do not disturb the app if it is running at the same ti
 prices unless `UPSTOX_ACCESS_TOKEN` is set in `.env`.
 
 What leaves your machine: with tracing on, the market snapshot, the agents' views and the paper
-orders of each cycle go to LangSmith. Nothing is sent without a key. If LangSmith cannot be reached
+orders of each cycle go to LangSmith (to the account that owns the key). If LangSmith cannot be reached
 the desk keeps working and only the upload is skipped. The `langgraph` command sends anonymous usage
 statistics to LangChain; set `LANGGRAPH_CLI_NO_ANALYTICS=1` to turn that off.
 

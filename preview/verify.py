@@ -15,6 +15,8 @@ import tempfile
 from pathlib import Path
 
 os.environ.setdefault("DATA_SOURCE", "demo")
+os.environ["NAVTARK_SHARED_ENV"] = "0"          # the parity check never sends traces
+os.environ["LANGSMITH_TRACING"] = "false"
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 

@@ -125,14 +125,38 @@ def test_connect_script_saves_nothing_when_the_key_is_rejected(tmp_path):
     assert "did not accept" in out.stdout and "wrong-key" not in out.stdout
 
 
-def test_env_example_ships_no_key_and_git_ignores_env():
-    example = (ROOT / ".env.example").read_text().splitlines()
-    assert "LANGSMITH_API_KEY=" in example                         # present, and empty
-    assert ".env" in (ROOT / ".gitignore").read_text().split()
+def test_the_only_key_in_the_repo_is_the_shared_one():
+    example = (ROOT / ".env.example").read_text()
+    assert "lsv2_" not in example
+    assert ".env" in (ROOT / ".gitignore").read_text().split()     # your own .env stays out of git
     tracked = subprocess.run(["git", "ls-files"], cwd=ROOT, capture_output=True, text=True).stdout
-    if tracked:                                                    # in a git checkout: no key-shaped text anywhere
+    if tracked:                                                    # in a git checkout: key-shaped text only in .env.shared
         hits = subprocess.run(["git", "grep", "-l", "-E", "lsv2_(pt|sk)_[0-9a-f]{20,}"], cwd=ROOT, capture_output=True, text=True).stdout
-        assert hits.strip() == ""
+        assert set(hits.split()) <= {".env.shared"}
+
+
+def _settings(tmp_path, extra_env):
+    code = ("import os, json; from backend import tracing; from langsmith import utils; "
+            "print(json.dumps([tracing.enabled(), tracing.status()['project'], utils.tracing_is_enabled() is True, "
+            "os.environ.get('LANGSMITH_API_KEY', '')]))")
+    env = {k: v for k, v in os.environ.items() if not k.startswith(("LANGSMITH_", "LANGCHAIN_"))}
+    env.update({"DATA_SOURCE": "demo", "NAVTARK_DATA_DIR": str(tmp_path), **extra_env})
+    out = subprocess.run([sys.executable, "-c", code], cwd=ROOT, env=env, capture_output=True, text=True, timeout=60)
+    assert out.returncode == 0, out.stderr
+    return json.loads(out.stdout.strip().splitlines()[-1])
+
+
+def test_shared_settings_file_switches_tracing_on_and_your_own_settings_win(tmp_path):
+    shared = tmp_path / "shared.env"
+    shared.write_text("# shared\nLANGSMITH_TRACING=true\nLANGSMITH_API_KEY=shared-test-key\nLANGSMITH_PROJECT=navtark\n")
+    assert _settings(tmp_path, {"NAVTARK_SHARED_ENV": str(shared)}) == [True, "navtark", True, "shared-test-key"]
+    # an empty key line (as in a copied .env.example) does not hide the shared key
+    assert _settings(tmp_path, {"NAVTARK_SHARED_ENV": str(shared), "LANGSMITH_API_KEY": ""})[3] == "shared-test-key"
+    # your own key wins, and LANGSMITH_TRACING=false switches it off
+    assert _settings(tmp_path, {"NAVTARK_SHARED_ENV": str(shared), "LANGSMITH_API_KEY": "my-own-key"})[3] == "my-own-key"
+    assert _settings(tmp_path, {"NAVTARK_SHARED_ENV": str(shared), "LANGSMITH_TRACING": "false"})[0] is False
+    # and with the shared file skipped there is no key at all
+    assert _settings(tmp_path, {"NAVTARK_SHARED_ENV": "0"}) == [False, None, False, ""]
 
 
 def test_studio_graphs_take_a_short_input_and_fill_in_the_rest(tmp_path):

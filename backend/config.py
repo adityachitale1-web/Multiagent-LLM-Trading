@@ -9,19 +9,28 @@ DATA_DIR = Path(os.getenv("NAVTARK_DATA_DIR", ROOT / "data"))
 DATA_DIR.mkdir(parents=True, exist_ok=True)
 
 
-def _load_dotenv() -> None:
-    env = ROOT / ".env"
-    if not env.exists():
+def _load_env_file(env: Path) -> None:
+    """Read KEY=value lines into the environment. Whatever is already set wins, and an empty value
+    (in the file or already in the environment) counts as not set."""
+    if not env.is_file():
         return
     for line in env.read_text().splitlines():
         line = line.strip()
         if not line or line.startswith("#") or "=" not in line:
             continue
         k, v = line.split("=", 1)
-        os.environ.setdefault(k.strip(), v.strip().strip('"').strip("'"))
+        k, v = k.strip(), v.split(" #")[0].strip().strip('"').strip("'")
+        if v and not os.environ.get(k):
+            os.environ[k] = v
 
 
-_load_dotenv()
+# 1. the real environment, 2. your own .env (git-ignored), 3. .env.shared (committed: settings the
+# repository owner chose to share with everyone who has the code, such as the LangSmith key).
+# NAVTARK_SHARED_ENV=0 skips the shared file; a path there reads that file instead.
+_load_env_file(ROOT / ".env")
+_shared = os.getenv("NAVTARK_SHARED_ENV", "")
+if _shared != "0":
+    _load_env_file(Path(_shared) if _shared else ROOT / ".env.shared")
 
 # Market data: "auto" uses Upstox when you are logged in and the demo feed otherwise;
 # "upstox" uses Upstox only (no demo fallback); "demo" forces the synthetic feed (offline development).

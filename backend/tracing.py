@@ -1,7 +1,7 @@
 """Optional LangSmith tracing for the desk's LangGraph runs.
 
-Off until there is a key. The key goes in .env on your own machine (never in code or a commit);
-`python connect_langsmith.py` asks for it, tests it and writes it there:
+Off until there is a key. Settings are read from the environment, then your own .env, then the
+committed .env.shared (see config.py). `python connect_langsmith.py` writes your own key to .env:
 
     LANGSMITH_TRACING=true
     LANGSMITH_API_KEY=<your LangSmith key>
@@ -45,6 +45,12 @@ if _wanted() and not _env("API_KEY"):
     NOTE = "LANGSMITH_TRACING is on but LANGSMITH_API_KEY is empty, so tracing is off."
 elif _wanted() and not (_env("PROJECT") or _env("AGENT_ID")):
     os.environ["LANGSMITH_PROJECT"] = "navtark"
+
+try:  # the SDK remembers settings it has already looked up; make it look again now that ours are loaded
+    from langsmith import utils as _ls_utils
+    _ls_utils.get_env_var.cache_clear()
+except Exception:  # pragma: no cover
+    pass
 
 
 def enabled() -> bool:
