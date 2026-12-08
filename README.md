@@ -69,6 +69,38 @@ breakouts, Bollinger, MACD, stochastic, ADX, VWAP, stops and targets).
 5. A neutral synthesis plus a **minority report** goes to COS, which blends:
    `score = θ · (0.6·debate + 0.4·analysts) + (1 − θ) · algorithms`, conviction scaled by (1 − δ).
 
+### The desk is a LangGraph graph
+
+One decision on one market is a run of a [LangGraph](https://docs.langchain.com/oss/python/langgraph/graph-api)
+state graph (`backend/graph.py`). Each agent is a node and the desk's procedure is the edges:
+
+```mermaid
+graph TD
+  frame["frame · COS frames the new bar"] --> quant["quant · QUANT runs the strategies"] & fund["fund · FUND"] & tech["tech · TECH"] & news["news · NEWS"]
+  quant & fund & tech & news --> reports["reports · analysts speak in turn"]
+  reports --> openings["openings · BULL and BEAR, independently"]
+  openings --> debate_round["debate_round · cross-exam + commutator check"]
+  debate_round -. "δ above threshold" .-> debate_round
+  debate_round -. "δ small, or round cap" .-> synthesis["synthesis · minority report"]
+  synthesis --> cos["cos · COS blends and calls"]
+  cos --> risk["risk · RISK sizes or refuses"]
+  risk -. approved .-> exec["exec · EXEC fills in TWAP slices"]
+  risk -. "hold / no trade / veto" .-> record["record · decision saved"]
+  exec --> record
+```
+
+* QUANT and the three analysts run **in parallel** and are joined before anyone speaks.
+* The debate is a **loop** with a conditional edge: it repeats until the commutator check passes or the round cap is hit.
+* RISK **routes**: only an approved order reaches EXEC.
+* The Algorithmic desk is the same graph without the analysts and the debate (`frame → quant → reports → cos → risk → exec → record`).
+* LangGraph saves a **checkpoint after every step**. **Decision graph** on the AI Desk page shows the
+  route the latest decision took and the state at each step; `GET /api/desk/hybrid/graph` returns the same
+  with the Mermaid source.
+
+LangGraph only does the sequencing. The agents' reasoning (`agents.py`), the rules and backtester, RISK's
+limits and the paper broker are plain Python, and the model calls go straight to Claude or Ollama
+(`llm.py`), not through LangChain model wrappers.
+
 ## Default strategies (from the research)
 
 | Strategy | Evidence |
@@ -149,7 +181,8 @@ DATA_SOURCE=demo python -m pytest -q
 These cover look-ahead (every strategy is recomputed on data cut at random bars and must give the
 same signal), rule-language safety, NSE costs, next-bar-open fills, an offline desk cycle, the
 LLM code path with a stub model, the Ask Claude endpoint, a trader's own strategy reaching QUANT and
-COS, several manual positions per market, and (with Node installed) that the preview's JavaScript
+COS, several manual positions per market, the LangGraph graph (shape, parallel step, debate loop,
+RISK routing, checkpoints), and (with Node installed) that the preview's JavaScript
 engine gives the same signals and backtests as the Python backend.
 
 ## Design notes and limits
@@ -173,7 +206,8 @@ engine gives the same signals and backtests as the Python backend.
 
 ```
 backend/   FastAPI app: feed, news, fundamentals, indicators, rules, strategies, backtest, tuner,
-           costs, risk, broker (paper), llm, agents, desk (orchestration), strategy_ai, main
+           costs, risk, broker (paper), llm, agents, graph (the decision cycle as a LangGraph
+           state graph), desk (runs the graph per market, streams speech to the UI), strategy_ai, main
            chat (Ask Claude relay), upstox
 frontend/  index.html + vanilla JS modules (trade, desk, strategies, results, chat) and CSS
 preview/   the page that runs inside Claude with no server: build.py assembles it from the same

@@ -277,7 +277,7 @@ async function cycle(d, mid) {
     const raw = D.candles[`${mid}|${tf}`].slice(-80);
     const dec = { ...clone(rec), id: `${mid}-${f.time[f.time.length - 1]}-${name}-${d.cycles}`, tf, bar_time: f.time[f.time.length - 1], time: now(), price,
       action: call.action, score: call.score, conviction: call.conviction, cos_say: call.say, minority_report: call.minority, quant, strategies: qres,
-      outcome, snapshot: snap, chart: raw.map(([time, open, high, low, close]) => ({ time, open, high, low, close })) };
+      outcome, snapshot: snap, path: [...(rec.path || []).slice(0, (rec.path || []).indexOf("cos") + 1), "risk", ...(outcome.type === "trade" || outcome.type === "failed" ? ["exec"] : []), "record"], chart: raw.map(([time, open, high, low, close]) => ({ time, open, high, low, close })) };
     d.decisions.unshift(dec); d.cycles += 1;
     emit({ type: "decision", desk: name, decision: dec, ts: Date.now() / 1000 });
   } catch (e) {
@@ -414,6 +414,7 @@ const routes = [
   }],
   ["POST", /^\/api\/positions\/(\w+)\/(\w+)\/tpsl$/, (m, b) => { const p = BROKER.accts[m[1]].positions.find((x) => x.id === m[2]) || fail("Position not found"); Object.assign(p, { stop: b.stop ?? p.stop, take_profit: b.take_profit ?? p.take_profit }); return { ok: true }; }],
   ["GET", /^\/api\/desk\/(\w+)$/, (m) => pub(DESKS[m[1]] || fail("Unknown desk"))],
+  ["GET", /^\/api\/desk\/(\w+)\/graph$/, (m) => ({ ...(D.graph?.[m[1]] || fail("Unknown desk")), last_cycle: null })],
   ["POST", /^\/api\/desk\/(\w+)\/settings$/, (m, b) => {
     const d = DESKS[m[1]] || fail("Unknown desk");
     const clean = Object.fromEntries(Object.entries(b).filter(([k]) => k in d.settings));

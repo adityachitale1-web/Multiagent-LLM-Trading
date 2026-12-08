@@ -237,6 +237,13 @@ def desk(name: str):
     return d.public()
 
 
+@app.get("/api/desk/{name}/graph")
+async def desk_graph(name: str):
+    """The desk's LangGraph graph (Mermaid text) and the checkpoints of its latest cycle."""
+    d = DESKS.get(name) or _err(KeyError(name), 404)
+    return await d.flow()
+
+
 @app.post("/api/desk/{name}/settings")
 def desk_settings(name: str, body: dict):
     d = DESKS.get(name) or _err(KeyError(name), 404)

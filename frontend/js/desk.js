@@ -76,7 +76,7 @@ export async function renderDesk(view) {
     <div class="panel"><div class="panel-h">AI · ANALYSIS <span class="sub" id="an-sub"></span><span style="flex:1"></span><select id="an-pick"></select></div>
       <div class="panel-b" id="analysis"><div class="empty">No decisions yet.</div></div></div>
     <div style="display:flex;flex-direction:column;gap:12px">
-      <div class="panel"><div class="panel-h">desk.py <span class="sub">every rule the desk follows</span></div><div class="code" id="code"></div></div>
+      <div class="panel"><div class="panel-h">desk.py <span class="sub">every rule the desk follows</span><span style="flex:1"></span><button class="btn small" id="dk-flow" title="The desk's LangGraph graph and the steps of its latest decision">Decision graph</button></div><div class="code" id="code"></div></div>
       <div class="panel"><div class="panel-h">Transcript <span class="sub">everything the agents said</span></div><div class="log" id="log"></div></div>
     </div>
   </div>`;
@@ -313,6 +313,7 @@ ${mode === "hybrid" ? `  weights θ        ${n(`LLM ${s.weights.llm} · algo ${s
   $("#dk-setup").onclick = () => setupModal();
   $("#dk-strats").onclick = () => strategyModal();
   $("#dk-ask").onclick = () => openChat();
+  $("#dk-flow").onclick = () => flowModal();
   const onChanged = (e) => { if (e.detail?.what === "desk") load(); };
   window.addEventListener("navtark:changed", onChanged);
 
@@ -355,6 +356,34 @@ ${mode === "hybrid" ? `  weights θ        ${n(`LLM ${s.weights.llm} · algo ${s
       try { desk = await api(`/api/desk/${mode}/settings`, { method: "POST", body: s }); bg.remove(); toast("Setup saved"); load(); }
       catch (e) { toast(e.message, true); }
     };
+  }
+
+  // The desk's decision cycle is a LangGraph state graph: show its nodes, the route the latest decision took
+  // through them, and the checkpoint saved after every step.
+  const NODE_INFO = { frame: ["COS", "frames the new bar"], quant: ["QUANT", "runs the desk's strategies"], fund: ["FUND", "fundamentals"], tech: ["TECH", "indicators"],
+    news: ["NEWS", "headlines"], reports: ["ALL", "analysts report in turn"], openings: ["BULL · BEAR", "independent openings"],
+    debate_round: ["BULL · BEAR · COS", "cross-examination, then the commutator check"], synthesis: ["COS", "closes the debate, keeps the minority report"],
+    cos: ["COS", "blends the views and makes the call"], risk: ["RISK", "sizes the trade or refuses it"], exec: ["EXEC", "fills the order in TWAP slices"], record: ["DESK", "saves the decision"] };
+  async function flowModal() {
+    let g;
+    try { g = await api(`/api/desk/${mode}/graph`); } catch (e) { return toast(e.message, true); }
+    const steps = g.last_cycle?.steps || [], ran = steps.length ? steps[steps.length - 1].ran : (desk.decisions[0]?.path || []);
+    const count = (n) => ran.filter((x) => x === n).length;
+    const par = ["quant", "fund", "tech", "news"].filter((n) => g.nodes.includes(n));
+    const chip = (n) => `<div class="fnode ${count(n) ? "ran" : ""}"><b>${esc(n)}${count(n) > 1 ? ` ×${count(n)}` : ""}${n === "debate_round" ? " ⟲" : ""}</b><small>${esc(NODE_INFO[n]?.[0] || "")}</small><span>${esc(NODE_INFO[n]?.[1] || "")}</span></div>`;
+    const order = ["frame", par, "reports", "openings", "debate_round", "synthesis", "cos", "risk", "exec", "record"].filter((x) => Array.isArray(x) ? x.length : g.nodes.includes(x));
+    const fnum = (v, d = 2) => (v == null ? "" : signed(v, d));
+    const bg = modal(`<h3>How a decision flows · ${mode === "hybrid" ? "Hybrid" : "Algorithmic"} desk</h3>
+      <p class="muted">The desk's cycle is a <b>LangGraph</b> state graph. Each agent is a node; ${par.length > 1 ? "QUANT and the analysts run in parallel, the debate is a loop that ends when the commutator check passes, and " : ""}RISK routes an approved order to EXEC and everything else straight to the record. Highlighted nodes ran in the latest decision${desk.decisions[0] ? ` (${esc(desk.decisions[0].market)})` : ""}.</p>
+      <div class="flow">${order.map((x) => Array.isArray(x) ? `<div class="fpar">${x.map(chip).join("")}</div>` : chip(x)).join('<div class="farrow">↓</div>')}</div>
+      ${steps.length ? `<details style="margin-top:12px" open><summary class="muted" style="cursor:pointer">Checkpoints of the latest decision (${steps.length} saved steps)</summary>
+        <table class="t"><tr><th>Step</th><th>Just ran</th><th>Next</th><th>QUANT</th><th>Round · δ</th><th>Call</th><th>Outcome</th></tr>
+        ${steps.map((st, i) => { const before = i ? steps[i - 1].ran.length : 0; return `<tr><td>${st.step}</td><td>${esc(st.ran.slice(before).join(", ") || "start")}</td><td class="muted">${esc(st.next.join(", ") || "end")}</td>
+          <td>${fnum(st.quant)}</td><td>${st.debate_round ? `${st.debate_round} · ${num(st.delta, 3)}` : ""}</td><td>${st.call ? `${esc(st.call)} ${fnum(st.score)}` : ""}</td><td>${esc(st.outcome || "")}</td></tr>`; }).join("")}</table></details>`
+        : `<p class="muted">Run a cycle (Run now) to see its checkpoints here.</p>`}
+      <details style="margin-top:8px"><summary class="muted" style="cursor:pointer">Mermaid source (paste into a report or README)</summary><pre class="code" style="white-space:pre-wrap">${esc(g.mermaid)}</pre></details>
+      <div class="foot"><button class="btn" id="fl-close">Close</button></div>`);
+    $("#fl-close", bg).onclick = () => bg.remove();
   }
 
   async function strategyModal() {
