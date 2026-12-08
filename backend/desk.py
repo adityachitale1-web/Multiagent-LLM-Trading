@@ -58,8 +58,13 @@ DEFAULT_SETTINGS = {
 
 
 class Bus:
+    """Live events for the UI. WebSocket clients subscribe; clients that cannot hold a socket open
+    (the Streamlit build) poll `since` with the number of the last event they saw."""
+
     def __init__(self) -> None:
         self.subs: set[asyncio.Queue] = set()
+        self.seq = 0
+        self.recent: deque = deque(maxlen=400)       # (number, event)
 
     def subscribe(self) -> asyncio.Queue:
         q: asyncio.Queue = asyncio.Queue(maxsize=500)
@@ -69,7 +74,18 @@ class Bus:
     def unsubscribe(self, q) -> None:
         self.subs.discard(q)
 
+    def since(self, n: int) -> dict:
+        """Events after number n. A first call (n <= 0) or one that fell too far behind just gets the
+        current number. Of several price updates only the newest is kept."""
+        if n <= 0 or (self.recent and n < self.recent[0][0] - 1):
+            return {"seq": self.seq, "events": []}
+        evs = [e for i, e in list(self.recent) if i > n]
+        last_ticks = max((i for i, e in enumerate(evs) if e.get("type") == "ticks"), default=-1)
+        return {"seq": self.seq, "events": [e for i, e in enumerate(evs) if e.get("type") != "ticks" or i == last_ticks]}
+
     def publish(self, ev: dict) -> None:
+        self.seq += 1
+        self.recent.append((self.seq, ev))
         for q in list(self.subs):
             try:
                 q.put_nowait(ev)
