@@ -34,7 +34,7 @@ async def lifespan(app: FastAPI):
     task.cancel()
 
 
-app = FastAPI(title="Sabha: multi-agent LLM trading desk (paper)", lifespan=lifespan)
+app = FastAPI(title="Navtark: multi-agent LLM trading desk (paper)", lifespan=lifespan)
 FRONT = config.ROOT / "frontend"
 
 
@@ -117,7 +117,7 @@ async def upstox_callback(code: str = "", error: str = "", state: str = ""):
         return HTMLResponse(f"<p>Could not finish the Upstox login: {html.escape(str(e))}</p><p><a href='/'>Back</a></p>", 400)
     FEED.clear_cache()
     asyncio.get_running_loop().run_in_executor(None, FEED.start_stream)
-    return RedirectResponse("/#/trade")
+    return RedirectResponse("/#trade")
 
 
 @app.post("/api/upstox/logout")
@@ -190,6 +190,23 @@ async def close_pos(account: str, pid: str):
         return await asyncio.to_thread(BROKER.close_position, account, pid)
     except BrokerError as e:
         _err(e)
+
+
+@app.post("/api/account/{name}/close-all")
+async def close_all(name: str):
+    """Close every open position in a paper account at the current price."""
+    if name not in ACCOUNTS:
+        _err(KeyError(name), 404)
+
+    def work():
+        out = []
+        for p in list(BROKER.snapshot(name)["positions"]):
+            try:
+                out.append(BROKER.close_position(name, p["id"], "manual"))
+            except BrokerError:
+                pass
+        return {"closed": len(out), "pnl_inr": sum(x["pnl_inr"] for x in out)}
+    return await asyncio.to_thread(work)
 
 
 class TpSl(BaseModel):

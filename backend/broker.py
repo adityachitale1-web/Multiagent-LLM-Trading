@@ -162,8 +162,17 @@ class PaperBroker:
     # ---------------------------------------------------------------- trading
     def market_order(self, name: str, market_id: str, side: str, qty: float, leverage: float = 1.0,
                      stop: float | None = None, take_profit: float | None = None, tag: str = "", note: str = "",
-                     tf: str = "1h", price: float | None = None) -> dict:
+                     tf: str = "1h", price: float | None = None, net: bool | None = None) -> dict:
+        """Fill a paper market order.
+
+        net=True (the desks): one position per market; an opposite order closes it first.
+        net=False (your manual account, the default there): every order opens its own position,
+        so you can hold several trades in the same market, long and short, and close each one
+        separately, as on a hedging account.
+        """
         m = get(market_id)
+        if net is None:
+            net = name != "manual"
         if qty <= 0:
             raise BrokerError("Quantity must be positive")
         if FEED.live() and not is_open(m):
@@ -175,7 +184,7 @@ class PaperBroker:
             fx = FEED.fx_to_inr(m.currency)
             signed = qty if side == "buy" else -qty
             # net against an existing position in the same market first
-            existing = next((p for p in a.positions if p.market == market_id), None)
+            existing = next((p for p in a.positions if p.market == market_id), None) if net else None
             fills = []
             if existing and (existing.qty > 0) != (signed > 0):
                 close_qty = min(abs(signed), abs(existing.qty))

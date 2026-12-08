@@ -1,6 +1,7 @@
-# Sabha: a multi-agent LLM + algorithmic trading desk (paper money)
+# Navtark: a multi-agent LLM + algorithmic trading desk (paper money)
 
-Group 7 project for **AI in Finance**. Sabha is a web app in which a team of AI agents analyses
+Group 7 project for **AI in Finance**. **Navtark** (*nav*: nine, and new; *tark*: reasoned argument)
+is a web app in which a team of AI agents analyses
 NSE equities, MCX commodities and NSE currency futures on live Upstox prices, debates the evidence, and either gives the
 user a signal or trades a **paper** account by itself. No real money is involved anywhere.
 
