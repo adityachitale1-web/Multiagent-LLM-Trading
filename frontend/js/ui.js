@@ -1,5 +1,12 @@
 // Small shared helpers: API calls, formatting, DOM, toasts, live socket.
+// In the Claude preview (window.NAVTARK_PREVIEW) there is no server: preview/demo.js answers the
+// same API in the browser from recorded demo data.
+const PREVIEW = !!window.NAVTARK_PREVIEW;
+const mock = PREVIEW ? await import("./demo.js") : null;
+export const isPreview = PREVIEW;
+
 export const api = async (path, opts = {}) => {
+  if (PREVIEW) return mock.mockApi(path, opts.method || "GET", typeof opts.body === "string" ? JSON.parse(opts.body) : opts.body);
   const r = await fetch(path, {
     headers: { "Content-Type": "application/json" },
     ...opts,
@@ -36,18 +43,25 @@ export const marketIcon = (m) => `<div class="micon" style="background:${ICON_CO
 const listeners = new Set();
 export const onLive = (fn) => { listeners.add(fn); return () => listeners.delete(fn); };
 export const latestQuotes = {};
-(function connect() {
+const dispatch = (ev) => {
+  if (ev.type === "ticks") ev.quotes.forEach((q) => (latestQuotes[q.id] = q));
+  if (ev.type === "preview_note") toast(ev.text, !!ev.error);
+  listeners.forEach((fn) => { try { fn(ev); } catch (err) { console.error(err); } });
+};
+if (PREVIEW) mock.startLive(dispatch);
+else (function connect() {
   const ws = new WebSocket((location.protocol === "https:" ? "wss://" : "ws://") + location.host + "/ws");
-  ws.onmessage = (e) => {
-    const ev = JSON.parse(e.data);
-    if (ev.type === "ticks") ev.quotes.forEach((q) => (latestQuotes[q.id] = q));
-    listeners.forEach((fn) => { try { fn(ev); } catch (err) { console.error(err); } });
-  };
+  ws.onmessage = (e) => dispatch(JSON.parse(e.data));
   ws.onclose = () => setTimeout(connect, 2000);
 })();
 
 // ---- lightweight-charts helpers
 export function makeChart(el, opts = {}) {
+  if (!window.LightweightCharts) { // chart library could not load: keep the rest of the page working
+    el.innerHTML = '<div class="empty">Charts could not load here.</div>';
+    const series = new Proxy({}, { get: () => () => series });
+    return new Proxy({}, { get: (t, k) => (k === "timeScale" ? () => ({ fitContent() {} }) : () => series) });
+  }
   const chart = LightweightCharts.createChart(el, {
     layout: { background: { type: "solid", color: "transparent" }, textColor: "#8b90b8", fontSize: 11, attributionLogo: false },
     grid: { vertLines: { color: "#1c2040" }, horzLines: { color: "#1c2040" } },

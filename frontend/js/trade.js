@@ -1,9 +1,11 @@
 import { api, $, $$, h, esc, inr, num, pct, cls, signed, ago, timeStr, toast, marketIcon, onLive, latestQuotes, makeChart } from "./ui.js";
 import { state } from "./app.js";
 
-let sel = localStorage.getItem("sabha.market") || "GOLD";
-let tf = localStorage.getItem("sabha.tf") || "1h";
+let sel = localStorage.getItem("navtark.market") || "GOLD";
+let tf = localStorage.getItem("navtark.tf") || "1h";
 let cls_ = "all";
+// Stocks and indices trade in quantity (shares); commodities and forex trade in lots.
+const qtyName = (m) => (m.asset_class === "equities" ? "Quantity" : "Lot size");
 
 export async function renderTrade(view, arg) {
   if (arg && state.byId[arg]) sel = arg;
@@ -91,7 +93,7 @@ export async function renderTrade(view, arg) {
     $("#askdesk").onclick = async () => {
       await api(`/api/desk/hybrid/run?market=${sel}`, { method: "POST" });
       toast("The hybrid desk is analysing " + sel + ". Watch it on the AI Desk page.");
-      location.hash = "#/desk";
+      location.hash = "#desk";
     };
   }
 
@@ -118,7 +120,7 @@ export async function renderTrade(view, arg) {
     const first = bars.length ? bars[0].time : 0;
     candles.setMarkers(mk.filter((m) => m.time >= first).sort((a, b) => a.time - b.time));
   }
-  $$("#tftabs .tab").forEach((b) => (b.onclick = () => { tf = b.dataset.tf; localStorage.setItem("sabha.tf", tf); $$("#tftabs .tab").forEach((x) => x.classList.toggle("active", x === b)); loadChart(); }));
+  $$("#tftabs .tab").forEach((b) => (b.onclick = () => { tf = b.dataset.tf; localStorage.setItem("navtark.tf", tf); $$("#tftabs .tab").forEach((x) => x.classList.toggle("active", x === b)); loadChart(); }));
   $("#ov-sma").onchange = () => loadChart(false);
   $("#ov-trades").onchange = drawMarkers;
 
@@ -131,7 +133,7 @@ export async function renderTrade(view, arg) {
       <div class="bs"><button class="buy ${side === "buy" ? "on" : ""}" data-s="buy">Buy</button><button class="sell ${side === "sell" ? "on" : ""}" data-s="sell">Sell</button></div>
       <div class="tabs" style="margin-top:10px">${["market", "limit", "stop"].map((t) => `<button class="tab ${t === otype ? "active" : ""}" data-t="${t}">${t[0].toUpperCase() + t.slice(1)}</button>`).join("")}</div>
       ${otype !== "market" ? `<div class="field"><label>${otype} price (${m.currency})</label><input type="number" id="oprice" step="any" value="${px.toFixed(m.decimals)}" /></div>` : ""}
-      <div class="field"><label>Quantity (step ${m.lot})</label><input type="number" id="oqty" step="${m.lot}" min="${m.lot}" value="${m.lot * (m.asset_class === "equities" ? 10 : m.asset_class === "forex" ? 100 : 1)}" />
+      <div class="field"><label>${qtyName(m)} (step ${m.lot})</label><input type="number" id="oqty" step="${m.lot}" min="${m.lot}" value="${m.lot * (m.asset_class === "equities" ? 10 : m.asset_class === "forex" ? 100 : 1)}" />
         <div class="quick">${[1, 10, 100, 1000].map((k) => `<button data-q="${(m.lot * k).toFixed(4).replace(/\.?0+$/, "")}">${(m.lot * k).toFixed(4).replace(/\.?0+$/, "")}</button>`).join("")}</div></div>
       <div class="field"><label>Leverage (max ${m.max_leverage}x for ${m.asset_class})</label><input type="number" id="olev" min="1" max="${m.max_leverage}" value="1" /></div>
       <div class="row" style="border:0"><span>Take profit / Stop loss</span><input type="checkbox" id="otpsl" ${tpsl ? "checked" : ""} /></div>
@@ -139,7 +141,7 @@ export async function renderTrade(view, arg) {
         <div class="field"><label>Take profit</label><input type="number" id="otp" step="any" value="${(px * (side === "buy" ? 1.04 : 0.96)).toFixed(m.decimals)}" /></div></div>` : ""}
       <div id="osum" style="margin-top:10px"></div>
       <button class="btn ${side === "buy" ? "good" : "bad"} place" id="oplace">${side === "buy" ? "Buy" : "Sell"} ${esc(m.id)} (paper)</button>
-      <div class="muted" style="font-size:11px;margin-top:6px">Paper order in your manual account. Costs include STT, fees and slippage.</div>`;
+      <div class="muted" style="font-size:11px;margin-top:6px">Paper order in your manual account. Each order opens its own position, so you can hold several in the same market. Costs include taxes, fees and slippage.</div>`;
     $$("#orderbox .bs button").forEach((b) => (b.onclick = () => { side = b.dataset.s; drawOrder(); }));
     $$("#orderbox .tabs .tab").forEach((b) => (b.onclick = () => { otype = b.dataset.t; drawOrder(); }));
     $$("#orderbox .quick button").forEach((b) => (b.onclick = () => { $("#oqty").value = b.dataset.q; summary(); }));
@@ -183,21 +185,22 @@ export async function renderTrade(view, arg) {
     }
     const a = await api(`/api/account/${account}`);
     if (bottomTab === "positions") {
-      el.innerHTML = a.positions.length ? `<table class="t"><tr><th>Market</th><th>Side</th><th>Qty</th><th>Entry</th><th>Price</th><th>Stop</th><th>Target</th><th>P&L</th><th>By</th><th></th></tr>
-        ${a.positions.map((p) => `<tr><td><a href="#/trade/${p.market}">${p.market}</a></td><td class="${p.qty > 0 ? "up" : "down"}">${p.qty > 0 ? "Long" : "Short"} ${p.leverage}x</td>
+      el.innerHTML = a.positions.length ? `<table class="t"><tr><th>Market</th><th>Side</th><th>Qty / lots</th><th>Entry</th><th>Price</th><th>Stop</th><th>Target</th><th>P&L</th><th>By</th><th>${a.positions.length > 1 ? `<button class="btn small" id="closeall">Close all</button>` : ""}</th></tr>
+        ${a.positions.map((p) => `<tr><td><a href="#trade/${p.market}">${p.market}</a></td><td class="${p.qty > 0 ? "up" : "down"}">${p.qty > 0 ? "Long" : "Short"} ${p.leverage}x</td>
         <td class="mono">${num(Math.abs(p.qty), 4)}</td><td class="mono">${num(p.entry, 4)}</td><td class="mono">${num(p.price, 4)}</td>
         <td class="mono">${p.stop ? num(p.stop, 4) : "—"}</td><td class="mono">${p.take_profit ? num(p.take_profit, 4) : "—"}</td>
         <td class="mono ${cls(p.unrealized_inr)}">${inr(p.unrealized_inr)}</td><td>${esc(p.tag)}</td>
         <td><button class="btn small" data-close="${p.id}">Close</button></td></tr>`).join("")}</table>`
         : `<div class="empty">No open positions in this account. Use Buy / Sell to open one.</div>`;
+      if ($("#closeall", el)) $("#closeall", el).onclick = async () => { try { const r = await api(`/api/account/${account}/close-all`, { method: "POST" }); toast(`Closed ${r.closed} positions, P&L ${inr(r.pnl_inr)}`); drawBottom(); drawMarkers(); } catch (e) { toast(e.message, true); } };
       $$("[data-close]", el).forEach((b) => (b.onclick = async () => { try { const r = await api(`/api/positions/${account}/${b.dataset.close}/close`, { method: "POST" }); toast(`Closed, P&L ${inr(r.pnl_inr)}`); drawBottom(); drawMarkers(); } catch (e) { toast(e.message, true); } }));
     } else if (bottomTab === "orders") {
-      el.innerHTML = a.orders.length ? `<table class="t"><tr><th>Market</th><th>Side</th><th>Type</th><th>Qty</th><th>Price</th><th>Placed</th><th></th></tr>
+      el.innerHTML = a.orders.length ? `<table class="t"><tr><th>Market</th><th>Side</th><th>Type</th><th>Qty / lots</th><th>Price</th><th>Placed</th><th></th></tr>
         ${a.orders.map((o) => `<tr><td>${o.market}</td><td>${o.side}</td><td>${o.type}</td><td>${o.qty}</td><td class="mono">${num(o.price, 4)}</td><td>${ago(o.created_at)}</td>
         <td><button class="btn small" data-cancel="${o.id}">Cancel</button></td></tr>`).join("")}</table>` : `<div class="empty">No pending orders.</div>`;
       $$("[data-cancel]", el).forEach((b) => (b.onclick = async () => { await api(`/api/orders/${account}/${b.dataset.cancel}`, { method: "DELETE" }); drawBottom(); }));
     } else {
-      el.innerHTML = a.history.length ? `<table class="t"><tr><th>Closed</th><th>Market</th><th>Side</th><th>Qty</th><th>Entry</th><th>Exit</th><th>P&L</th><th>Reason</th><th>By</th></tr>
+      el.innerHTML = a.history.length ? `<table class="t"><tr><th>Closed</th><th>Market</th><th>Side</th><th>Qty / lots</th><th>Entry</th><th>Exit</th><th>P&L</th><th>Reason</th><th>By</th></tr>
         ${a.history.map((x) => `<tr><td>${timeStr(x.closed_at)}</td><td>${x.market}</td><td>${x.side}</td><td>${num(x.qty, 4)}</td><td class="mono">${num(x.entry, 4)}</td><td class="mono">${num(x.exit, 4)}</td>
         <td class="mono ${cls(x.pnl_inr)}">${inr(x.pnl_inr)}</td><td>${esc(x.reason)}</td><td>${esc(x.tag)}</td></tr>`).join("")}</table>` : `<div class="empty">No closed trades yet.</div>`;
     }
@@ -223,7 +226,7 @@ export async function renderTrade(view, arg) {
   }
 
   async function select(id) {
-    sel = id; localStorage.setItem("sabha.market", id);
+    sel = id; localStorage.setItem("navtark.market", id);
     drawList(); drawHead(); drawOrder(); loadChart(); drawBottom(); drawAbout();
   }
 

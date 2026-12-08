@@ -1,5 +1,6 @@
 import { api, $, $$, h, esc, num, pct, signed, cls, toast, makeChart, timeStr } from "./ui.js";
 import { state } from "./app.js";
+import { openChat } from "./chat.js";
 
 const day = (ts) => new Date(ts * 1000).toLocaleDateString([], { year: "numeric", month: "short", day: "numeric" });
 
@@ -103,12 +104,13 @@ export async function renderStrategies(view) {
   }
   $("#newbtn").onclick = () => {
     const bg = modal(`<h3>New strategy</h3><p class="muted">How do you want to build it?</p>
+      <div class="opt" data-w="chat"><b>✦ Talk it through with Claude</b><span>Describe it in the chat. Claude writes the rules, tests them after costs and puts the strategy on a desk for you.</span></div>
       <div class="opt" data-w="words"><b>Describe it in words</b><span>Say what you want in plain English. The AI writes the rules; you check and test them.</span></div>
       <div class="opt" data-w="ready"><b>Start from a ready strategy</b><span>Pick one of ${data.templates.length} templates and adjust its settings.</span></div>
       <div class="opt" data-w="rules"><b>Write your own rules</b><span>Set your own conditions, like “cross_up(ema(9), ema(21)) and rsi(14) > 50”.</span></div>
       <div class="foot"><button class="btn" id="nb-close">Back</button></div>`);
     $("#nb-close", bg).onclick = () => bg.remove();
-    $$(".opt", bg).forEach((o) => (o.onclick = () => { bg.remove(); ({ words: wordsFlow, ready: readyFlow, rules: () => editor(blank(), null, "rules") })[o.dataset.w](); }));
+    $$(".opt", bg).forEach((o) => (o.onclick = () => { bg.remove(); ({ chat: () => openChat(), words: wordsFlow, ready: readyFlow, rules: () => editor(blank(), null, "rules") })[o.dataset.w](); }));
   };
   const blank = () => ({ name: "My strategy", long_entry: "", long_exit: "", short_entry: "", short_exit: "", params: {}, param_space: {}, allow_short: true, stop_atr: 2, take_profit_r: 2 });
 
@@ -165,5 +167,14 @@ export async function renderStrategies(view) {
   }
 
   drawList(); drawDetail();
-  return () => btChart && btChart.remove();
+  const onChanged = async (e) => {
+    if (e.detail?.what !== "strategies") return;
+    const before = new Set(data.strategies.map((s) => s.id));
+    data = await api("/api/strategies");
+    const added = data.strategies.find((s) => !before.has(s.id));
+    if (added) selId = added.id;
+    drawList(); if (added) drawDetail();
+  };
+  window.addEventListener("navtark:changed", onChanged);
+  return () => { window.removeEventListener("navtark:changed", onChanged); if (btChart) btChart.remove(); };
 }

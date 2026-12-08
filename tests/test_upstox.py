@@ -8,7 +8,7 @@ import tempfile
 import time
 
 os.environ.setdefault("DATA_SOURCE", "demo")
-os.environ.setdefault("SABHA_DATA_DIR", tempfile.mkdtemp())
+os.environ.setdefault("NAVTARK_DATA_DIR", tempfile.mkdtemp())
 
 import pytest  # noqa: E402
 

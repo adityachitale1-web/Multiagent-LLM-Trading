@@ -11,7 +11,7 @@ from fastapi.responses import FileResponse, HTMLResponse, RedirectResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
-from . import backtest, config, llm, strategy_ai, tuner
+from . import backtest, chat, config, llm, strategy_ai, tuner
 from .broker import ACCOUNTS, BROKER, BrokerError
 from .costs import round_trip_bps
 from .desk import BUS, DEFAULT_SETTINGS, DESKS, runner
@@ -34,7 +34,7 @@ async def lifespan(app: FastAPI):
     task.cancel()
 
 
-app = FastAPI(title="Sabha: multi-agent LLM trading desk (paper)", lifespan=lifespan)
+app = FastAPI(title="Navtark: multi-agent LLM trading desk (paper)", lifespan=lifespan)
 FRONT = config.ROOT / "frontend"
 
 
@@ -93,7 +93,8 @@ def status():
     return {"data_source": config.DATA_SOURCE, "agent_brain": llm.AGENT_LLM.label, "cos_brain": llm.COS_LLM.label,
             "agent_error": llm.AGENT_LLM.last_error, "cos_error": llm.COS_LLM.last_error,
             "base_currency": config.BASE_CURRENCY, "paper_only": True,
-            "live": FEED.live(), "upstox": UPSTOX.status(), "data_errors": dict(list(FEED.errors.items())[:10])}
+            "live": FEED.live(), "upstox": UPSTOX.status(), "data_errors": dict(list(FEED.errors.items())[:10]),
+            "chat": {"claude": chat.available(), "model": config.ANTHROPIC_MODEL}}
 
 
 # ------------------------------------------------------------------ Upstox login (data only)
@@ -117,7 +118,7 @@ async def upstox_callback(code: str = "", error: str = "", state: str = ""):
         return HTMLResponse(f"<p>Could not finish the Upstox login: {html.escape(str(e))}</p><p><a href='/'>Back</a></p>", 400)
     FEED.clear_cache()
     asyncio.get_running_loop().run_in_executor(None, FEED.start_stream)
-    return RedirectResponse("/#/trade")
+    return RedirectResponse("/#trade")
 
 
 @app.post("/api/upstox/logout")
@@ -190,6 +191,23 @@ async def close_pos(account: str, pid: str):
         return await asyncio.to_thread(BROKER.close_position, account, pid)
     except BrokerError as e:
         _err(e)
+
+
+@app.post("/api/account/{name}/close-all")
+async def close_all(name: str):
+    """Close every open position in a paper account at the current price."""
+    if name not in ACCOUNTS:
+        _err(KeyError(name), 404)
+
+    def work():
+        out = []
+        for p in list(BROKER.snapshot(name)["positions"]):
+            try:
+                out.append(BROKER.close_position(name, p["id"], "manual"))
+            except BrokerError:
+                pass
+        return {"closed": len(out), "pnl_inr": sum(x["pnl_inr"] for x in out)}
+    return await asyncio.to_thread(work)
 
 
 class TpSl(BaseModel):
@@ -348,6 +366,22 @@ async def run_backtest(sid: str, b: BtIn):
         STRATEGIES.save()
         return out
     return await asyncio.to_thread(work)
+
+
+# ------------------------------------------------------------------ Ask Claude (chat panel)
+class ChatIn(BaseModel):
+    system: str = ""
+    messages: list
+    tools: list = []
+
+
+@app.post("/api/chat")
+async def chat_turn(b: ChatIn):
+    """One Claude turn for the chat panel. The browser runs the tools through this same API."""
+    try:
+        return await chat.turn(b.system, b.messages, b.tools)
+    except chat.ChatUnavailable as e:
+        _err(e, 503)
 
 
 # ------------------------------------------------------------------ live stream

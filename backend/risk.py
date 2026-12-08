@@ -57,7 +57,7 @@ def evaluate(account: dict, market_id: str, direction: int, conviction: float, a
     live = FEED.live()
     if live and not check("Exchange open", is_open(m), "paper orders only fill while the real market trades"):
         return RiskDecision("veto", 0, lev, None, None, [f"{m.name} is outside trading hours; no fill on a stale price."], checks)
-    if m.asset_class == "equities" and settings.get("timeframe") != "1d":
+    if live and m.asset_class == "equities" and settings.get("timeframe") != "1d":
         now_ist = dt.datetime.now(dt.timezone.utc) + dt.timedelta(hours=5, minutes=30)
         late = now_ist.time() >= dt.time(15, 10)
         if not check("Intraday cut-off", not late, "no new NSE intraday entries after 15:10 IST"):

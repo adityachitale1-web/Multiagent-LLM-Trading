@@ -7,7 +7,7 @@ import os
 import tempfile
 
 os.environ.setdefault("DATA_SOURCE", "demo")
-os.environ.setdefault("SABHA_DATA_DIR", tempfile.mkdtemp())
+os.environ.setdefault("NAVTARK_DATA_DIR", tempfile.mkdtemp())
 
 import numpy as np  # noqa: E402
 import pandas as pd  # noqa: E402

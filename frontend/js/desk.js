@@ -1,7 +1,8 @@
 import { api, $, $$, h, esc, inr, num, pct, cls, signed, ago, timeStr, toast, onLive, latestQuotes, makeChart } from "./ui.js";
 import { state } from "./app.js";
+import { openChat } from "./chat.js";
 
-let mode = localStorage.getItem("sabha.desk") || "hybrid";
+let mode = localStorage.getItem("navtark.desk") || "hybrid";
 
 // Seat positions on the floor (percent of width / height)
 const SEATS = {
@@ -36,7 +37,7 @@ export async function renderDesk(view) {
   view.innerHTML = `
   <div class="panel deskhead">
     <svg width="34" height="34" viewBox="0 0 32 32"><circle cx="16" cy="16" r="15" fill="#1b1f45" stroke="#4a55b5"/><path d="M8 20 l5-6 4 3 7-8" stroke="#9d6cff" stroke-width="2.4" fill="none"/></svg>
-    <div><h2 id="dk-title">SABHA AI DESK</h2><div class="sub" id="dk-sub">—</div></div>
+    <div><h2 id="dk-title">NAVTARK AI DESK</h2><div class="sub" id="dk-sub">—</div></div>
     <div class="mode-tabs" id="modetabs"><button data-m="hybrid">Hybrid · LLM + algos</button><button data-m="algo">Algorithmic</button></div>
     <span class="statuspill" id="dk-status">—</span>
     <span class="chip mono" id="dk-clock">--:--</span>
@@ -47,6 +48,7 @@ export async function renderDesk(view) {
     <button class="btn" id="dk-run" title="Run one decision cycle on every desk market now">⚡ Run now</button>
     <button class="btn" id="dk-setup">Setup</button>
     <button class="btn" id="dk-strats">Strategies</button>
+    <button class="btn primary" id="dk-ask" title="Describe your strategy in your own words; Claude writes the rules and puts them on this desk">✦ Ask Claude</button>
   </div>
   <div class="notice" id="dk-notice">—</div>
   <div class="tape"><div class="inner" id="tape"></div></div>
@@ -277,7 +279,7 @@ ${mode === "hybrid" ? `  weights θ        ${n(`LLM ${s.weights.llm} · algo ${s
   }
 
   function drawHeader() {
-    $("#dk-title").textContent = mode === "hybrid" ? "SABHA AI DESK · HYBRID" : "SABHA AI DESK · ALGORITHMIC";
+    $("#dk-title").textContent = mode === "hybrid" ? "NAVTARK AI DESK · HYBRID" : "NAVTARK AI DESK · ALGORITHMIC";
     $("#dk-sub").textContent = `${desk.status.toUpperCase()} · ${desk.settings.timeframe} bars · ${desk.settings.markets.length} markets · ${desk.cycles} cycles`;
     const st = $("#dk-status");
     st.textContent = desk.status === "running" ? "LIVE" : "PAUSED";
@@ -301,7 +303,7 @@ ${mode === "hybrid" ? `  weights θ        ${n(`LLM ${s.weights.llm} · algo ${s
   }
 
   // ------------------------------------------------------------ controls
-  $$("#modetabs button").forEach((b) => (b.onclick = () => { mode = b.dataset.m; localStorage.setItem("sabha.desk", mode); bubbles.splice(0).forEach((x) => x.remove()); $("#links").innerHTML = ""; load(); }));
+  $$("#modetabs button").forEach((b) => (b.onclick = () => { mode = b.dataset.m; localStorage.setItem("navtark.desk", mode); bubbles.splice(0).forEach((x) => x.remove()); $("#links").innerHTML = ""; load(); }));
   const act = (a) => async () => {
     try { desk = await api(`/api/desk/${mode}/${a}`, { method: "POST" }); roster = desk.agents; drawHeader(); if (a === "run") toast("Cycle queued for every desk market."); if (a === "stop") drawBalance(); }
     catch (e) { toast(e.message, true); }
@@ -310,6 +312,9 @@ ${mode === "hybrid" ? `  weights θ        ${n(`LLM ${s.weights.llm} · algo ${s
   $("#dk-stop").onclick = () => { if (confirm("Stop the desk and close all of its paper positions?")) act("stop")(); };
   $("#dk-setup").onclick = () => setupModal();
   $("#dk-strats").onclick = () => strategyModal();
+  $("#dk-ask").onclick = () => openChat();
+  const onChanged = (e) => { if (e.detail?.what === "desk") load(); };
+  window.addEventListener("navtark:changed", onChanged);
 
   function modal(html) {
     const bg = h(`<div class="modal-bg"><div class="modal">${html}</div></div>`);
@@ -356,10 +361,10 @@ ${mode === "hybrid" ? `  weights θ        ${n(`LLM ${s.weights.llm} · algo ${s
     const { strategies } = await api("/api/strategies");
     let chosen = [...desk.settings.strategies];
     const bg = modal(`<h3>Strategies this desk runs</h3>
-      <p class="muted">QUANT averages the signals of the strategies you pick. The three defaults are the best-evidenced rules from the research; your own strategies appear here once saved.</p>
+      <p class="muted">QUANT averages the signals of the strategies you pick, the debate sees each reading, and COS says how its call relates to your own strategies. The three defaults are the best-evidenced rules from the research; yours appear here once saved. To trade only your logic, pick just your strategy on the Algorithmic desk.</p>
       ${strategies.map((s) => `<div class="opt ${chosen.includes(s.id) ? "sel" : ""}" data-id="${s.id}"><b>${esc(s.name)} ${s.source === "default" ? '<span class="badge">default</span>' : '<span class="badge">yours</span>'}</b>
         <span>${esc(s.description || s.user_text || "")}${s.citation ? `<br><i>${esc(s.citation)}</i>` : ""}</span></div>`).join("")}
-      <div class="foot"><a class="btn" href="#/strategies">+ New strategy</a><span style="flex:1"></span><button class="btn" id="st-close">Close</button><button class="btn primary" id="st-save">Use selected</button></div>`);
+      <div class="foot"><a class="btn" href="#strategies">+ New strategy</a><button class="btn" id="st-ask">✦ Describe one to Claude</button><span style="flex:1"></span><button class="btn" id="st-close">Close</button><button class="btn primary" id="st-save">Use selected</button></div>`);
     $$(".opt", bg).forEach((o) => (o.onclick = () => { const id = o.dataset.id; chosen = chosen.includes(id) ? chosen.filter((x) => x !== id) : [...chosen, id]; o.classList.toggle("sel"); }));
     $("#st-close", bg).onclick = () => bg.remove();
     $("#st-save", bg).onclick = async () => {
@@ -367,6 +372,7 @@ ${mode === "hybrid" ? `  weights θ        ${n(`LLM ${s.weights.llm} · algo ${s
       desk = await api(`/api/desk/${mode}/settings`, { method: "POST", body: { strategies: chosen } }); bg.remove(); load();
     };
     $("a.btn", bg).onclick = () => bg.remove();
+    $("#st-ask", bg).onclick = () => { bg.remove(); openChat(); };
   }
 
   // ------------------------------------------------------------ live events
@@ -398,5 +404,5 @@ ${mode === "hybrid" ? `  weights θ        ${n(`LLM ${s.weights.llm} · algo ${s
   });
   await load();
   const iv = setInterval(drawBalance, 30000);
-  return () => { off(); clearInterval(clock); clearInterval(iv); [eqChart, scrChart, anChart].forEach((c) => c && c.remove()); };
+  return () => { off(); clearInterval(clock); clearInterval(iv); window.removeEventListener("navtark:changed", onChanged); [eqChart, scrChart, anChart].forEach((c) => c && c.remove()); };
 }
