@@ -1,4 +1,4 @@
-import { api, $, $$, inr, onLive } from "./ui.js";
+import { api, $, $$, inr, onLive, toast, brokerLogin } from "./ui.js";
 import { renderTrade } from "./trade.js";
 import { renderDesk } from "./desk.js";
 import { renderStrategies } from "./strategies.js";
@@ -50,7 +50,7 @@ function drawDataChip(s) {
       + (onDemo ? `\nNo live data for: ${Object.keys(s.data_errors).join(", ")}` : "")
     : next ? `Click to log in to ${PROVIDERS[next]} (needed once a day)` + err(s[next])
     : "Run python connect_kite.py (or put KITE_API_KEY and KITE_API_SECRET in .env), restart, then click here";
-  chip.onclick = () => { if (!live && next && s.data_source !== "demo") location.href = `/api/${next}/login`; };
+  chip.onclick = () => { if (!live && next && s.data_source !== "demo") brokerLogin(next).catch((e) => toast(e.message, true)); };
 }
 
 (async function init() {
@@ -62,5 +62,6 @@ function drawDataChip(s) {
   mountChat();
   await refreshHeader();
   setInterval(refreshHeader, 15000);
+  onLive((ev) => { if (ev.type === "data_source") refreshHeader(); });   // a broker login just finished
   route();
 })();

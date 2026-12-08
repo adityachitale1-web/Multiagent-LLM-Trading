@@ -5,6 +5,7 @@ import asyncio
 import html
 import logging
 from contextlib import asynccontextmanager
+from urllib.parse import parse_qs, urlsplit
 
 from fastapi import FastAPI, HTTPException, WebSocket, WebSocketDisconnect
 from fastapi.responses import FileResponse, HTMLResponse, RedirectResponse
@@ -107,25 +108,49 @@ def kite_login():
         return HTMLResponse(f"<p>{html.escape(str(e))}</p><p><a href='/'>Back to the app</a></p>", status_code=400)
 
 
-@app.get("/kite/callback")          # the redirect URL registered in the Kite developer console
-@app.get("/api/kite/callback")
-async def kite_callback(request_token: str = "", status: str = "", state: str = ""):
-    error = ""
+async def _kite_finish(request_token: str, status: str, state: str) -> str:
+    """Complete a Kite login from what the redirect carried. Returns "" when it worked, else what went wrong."""
     if status and status != "success":
-        error = f"Kite reported '{status}'"
-    elif not request_token:
-        error = "no request token came back"
-    elif not KITE.check_state(state):
-        error = "the login did not start from this app; click Connect Kite again"
-    if error:
-        return HTMLResponse(f"<p>Kite login was cancelled or failed: {html.escape(error)}.</p><p><a href='/'>Back</a></p>", 400)
+        return f"Kite reported '{status}'"
+    if not request_token:
+        return "no request token came back"
+    if not KITE.check_state(state):
+        return "the login did not start from this app; click Connect Kite again"
     try:
         await asyncio.to_thread(KITE.exchange_token, request_token)
     except Exception as e:
-        return HTMLResponse(f"<p>Could not finish the Kite login: {html.escape(str(e))}</p><p><a href='/'>Back</a></p>", 400)
+        return str(e)
     FEED.clear_cache()
     asyncio.get_running_loop().run_in_executor(None, FEED.start_stream)
+    return ""
+
+
+@app.get("/kite/callback")          # the redirect URL registered in the Kite developer console
+@app.get("/api/kite/callback")
+async def kite_callback(request_token: str = "", status: str = "", state: str = ""):
+    error = await _kite_finish(request_token, status, state)
+    if error:
+        return HTMLResponse(f"<p>Kite login was cancelled or failed: {html.escape(error)}.</p><p><a href='/'>Back</a></p>", 400)
     return RedirectResponse("/#trade")
+
+
+class KiteFinishIn(BaseModel):
+    address: str
+
+
+@app.post("/api/kite/finish")
+async def kite_finish(body: KiteFinishIn):
+    """Finish a Kite login from the address the browser ended on, pasted by the user. Needed when the
+    redirect URL registered with Kite points somewhere this app is not running (the hosted Streamlit
+    build with the redirect still set to this computer, or the other way round)."""
+    q = parse_qs(urlsplit(body.address.strip()).query)
+    one = lambda k: (q.get(k) or [""])[0]
+    if not one("request_token"):
+        raise HTTPException(400, "That address has no request_token in it. Copy the whole address from the tab Kite sent you to.")
+    error = await _kite_finish(one("request_token"), one("status"), one("state"))
+    if error:
+        raise HTTPException(400, f"Kite login failed: {error}")
+    return status()
 
 
 @app.post("/api/kite/logout")
@@ -430,6 +455,23 @@ async def chat_turn(b: ChatIn):
 
 
 # ------------------------------------------------------------------ live stream
+@app.get("/api/events")
+def events(since: int = 0):
+    """The same events as /ws, for clients that poll (the Streamlit build)."""
+    return BUS.since(since)
+
+
+@app.get("/api/{provider}/login_url")
+def login_url(provider: str):
+    """Where to send the browser to log in to Kite or Upstox, for clients that cannot follow our redirect."""
+    try:
+        return {"url": {"kite": KITE, "upstox": UPSTOX}[provider].login_url()}
+    except KeyError:
+        _err(KeyError(f"Unknown data provider {provider!r}"), 404)
+    except (KiteError, UpstoxError) as e:
+        _err(e)
+
+
 @app.websocket("/ws")
 async def ws(sock: WebSocket):
     await sock.accept()

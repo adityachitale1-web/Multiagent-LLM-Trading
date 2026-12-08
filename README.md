@@ -204,6 +204,54 @@ Cost note: one hybrid cycle makes roughly 10–15 model calls per market (3 anal
 rounds and both commutator branches, and COS). All answers are cached on disk
 (`data/llm_cache.json`), so re-runs are free. Start with 1h bars and a few markets.
 
+### Run it on Streamlit, from GitHub
+
+The same app also runs as a Streamlit app, so it can be hosted on
+[Streamlit Community Cloud](https://share.streamlit.io) straight from this repository with nothing to
+install. On your own computer the command is:
+
+```bash
+streamlit run streamlit_app.py
+```
+
+To host it:
+
+1. Go to **share.streamlit.io** and sign in with the GitHub account that owns this repository. When
+   GitHub asks, allow Streamlit to read your **private** repositories.
+2. Click **Create app** and choose to deploy from GitHub. Repository
+   `adityachitale1-web/Multiagent-LLM-Trading`, branch `main`, main file path **`streamlit_app.py`**.
+   Pick an app URL you like, then **Deploy**. The first start takes a few minutes while it installs
+   `requirements.txt`.
+3. Keep the repository **private**. `.env.shared` in it holds the Kite and LangSmith keys, and the
+   hosted app reads them from there, so there is nothing to type into Streamlit. An app deployed from
+   a private repository is private too: only you, and people you invite by email under the app's
+   **Share** button, can open it. Community Cloud allows one private app per account.
+4. Optional: anything from `.env.example` can also be set under the app's **Settings > Secrets**, one
+   `NAME = "value"` per line (for example `ANTHROPIC_API_KEY` with `COS_PROVIDER = "anthropic"` to
+   put Claude behind the agents and the Ask Claude chat, since `ant auth login` is not available on
+   a hosted app; Ollama is local-only and does not work there). Secrets win over `.env.shared`.
+
+**Kite login on the hosted app.** Click the data chip as usual. Kite opens in a new tab, and after
+you log in Kite sends that tab to the redirect URL registered for your Kite app. A Kite app has only
+one redirect URL, so choose one of these:
+
+- Leave it as `http://127.0.0.1:8000/kite/callback` (so `python run.py` on your computer keeps
+  working). After a hosted login the tab ends on a page that does not load. Copy its whole address
+  and paste it into the "Log in to Kite" box that is waiting in the hosted app, then click
+  **Finish login**.
+- Or change it in the Kite developer console to your Streamlit address (for example
+  `https://your-app.streamlit.app/`). Then the hosted login completes by itself, and it is the local
+  app that no longer gets the login back.
+
+What is different on the hosted app: it is the same pages and the same Python backend, but the page
+talks to the backend through Streamlit, so prices and speech bubbles arrive about once a second
+instead of instantly. Community Cloud puts an app to sleep when nobody has used it for a while and
+its disk does not survive a restart, so the desks pause while it sleeps and **paper accounts, saved
+strategies and the day's Kite login start fresh** after a wake-up. For the paper-trading week, the
+copy on your own computer (`python run.py`) is the one that keeps its history. Community Cloud runs
+in the United States; if Kite refuses calls from there, the app says so on the data chip and stays
+on demo data.
+
 ### The workflow on the LangChain site: LangSmith and LangGraph Studio
 
 [LangSmith](https://smith.langchain.com) is LangChain's site for watching LangGraph apps. The desk
@@ -271,7 +319,7 @@ These cover look-ahead (every strategy is recomputed on data cut at random bars 
 same signal), rule-language safety, NSE costs, next-bar-open fills, an offline desk cycle, the
 LLM code path with a stub model, the Ask Claude endpoint, a trader's own strategy reaching QUANT and
 COS, several manual positions per market, the LangGraph graph (shape, parallel step, debate loop,
-RISK routing, checkpoints), the Kite and Upstox data layers against stubbed responses, LangSmith tracing and the connect script against a local stand-in server, the Studio graphs, and (with Node installed) that the preview's JavaScript
+RISK routing, checkpoints), the Kite and Upstox data layers against stubbed responses, LangSmith tracing and the connect script against a local stand-in server, the Studio graphs, the Streamlit build (the bridge that carries the page's API calls, the events feed, a broker login coming back to the app's address or pasted in), and (with Node installed) that the preview's JavaScript
 engine gives the same signals and backtests as the Python backend.
 
 ## Design notes and limits
@@ -300,6 +348,8 @@ backend/   FastAPI app: feed, news, fundamentals, indicators, rules, strategies,
            chat (Ask Claude relay), kite and upstox (live data), tracing (LangSmith tracing), studio (graphs for
            LangGraph Studio, listed in langgraph.json)
 frontend/  index.html + vanilla JS modules (trade, desk, strategies, results, chat) and CSS
+streamlit_app.py  the same app as a Streamlit app (for Streamlit Community Cloud); backend/streamlit_bridge.py
+           and frontend/js/streamlit.js carry the page's API calls through Streamlit
 preview/   the page that runs inside Claude with no server: build.py assembles it from the same
            frontend; demo.js answers the API in the browser from recorded demo data; engine.js and
            words.js are JavaScript copies of the rule language, backtester, tuner and keyword
