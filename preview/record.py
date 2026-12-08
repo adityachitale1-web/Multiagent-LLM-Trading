@@ -2,7 +2,8 @@
 
 Runs the actual app code on the synthetic demo feed with the offline (rule-based) agents and
 saves what the preview needs: markets, candles, quotes, news, fundamentals, one desk cycle per
-market for each desk, the strategy library and backtests of the default strategies.
+market for each desk (the analysts' and debaters' words) and the strategy library. Backtests,
+tuning and the desks' QUANT, COS, RISK and EXEC steps are computed in the browser by engine.js.
 
 Usage:  python preview/record.py OUT/data.json
 """
@@ -17,9 +18,8 @@ os.environ["AGENT_PROVIDER"] = os.environ["COS_PROVIDER"] = "offline"
 os.environ["NAVTARK_DATA_DIR"] = tempfile.mkdtemp()
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
-from backend import backtest, strategy_ai, tuner  # noqa: E402
+from backend import strategy_ai  # noqa: E402
 from backend.broker import BROKER  # noqa: E402
-from backend.costs import round_trip_bps  # noqa: E402
 from backend.desk import BUS, DESKS  # noqa: E402
 from backend.feed import FEED, TIMEFRAMES  # noqa: E402
 from backend.fundamentals import get_fundamentals  # noqa: E402
@@ -29,15 +29,7 @@ from backend.news import NEWS  # noqa: E402
 from backend.store import STRATEGIES  # noqa: E402
 from backend.strategies import READY_TEMPLATES  # noqa: E402
 
-EXAMPLES = ["Buy when the 9 EMA crosses above the 21 EMA and RSI is above 50. Long only. 2% stop, target 1:2.",
-            "Trend pullback: ADX above 25 and stochastic oversold, both directions.",
-            "Buy a 20 day breakout, exit when price breaks the 10 day low."]
-LIMIT = {"5m": 300, "15m": 300, "1h": 700, "1d": 1500}
-
-
-def thin(points, n=120):
-    step = max(1, len(points) // n)
-    return points[::step]
+LIMIT = {"5m": 600, "15m": 600, "1h": 900, "1d": 1500}     # bars kept per timeframe (page size)
 
 
 async def record_desks():
@@ -74,34 +66,14 @@ def main(out_path):
         for tf in TIMEFRAMES:
             df, _ = FEED.candles(m.id, tf)
             nd = m.decimals + 1
-            out["candles"][f"{m.id}|{tf}"] = [[int(r.time), round(r.open, nd), round(r.high, nd), round(r.low, nd), round(r.close, nd)]
-                                              for r in df.tail(LIMIT[tf]).itertuples()]
+            out["candles"][f"{m.id}|{tf}"] = [[int(r.time), round(r.open, nd), round(r.high, nd), round(r.low, nd), round(r.close, nd),
+                                               int(r.volume)] for r in df.tail(LIMIT[tf]).itertuples()]
         out["quotes"][m.id] = FEED.quote(m.id)
         out["news"][m.id] = NEWS.headlines(m.id, 15)[0]
         out["fund"][m.id] = get_fundamentals(m.id)
     out["desks"] = asyncio.run(record_desks())
     out["strategies"] = {"strategies": [s.to_dict() for s in STRATEGIES.all()], "templates": READY_TEMPLATES,
                          "functions": strategy_ai.rules.FUNCTION_NAMES, "guide": strategy_ai.GUIDE}
-    out["examples"] = {t: strategy_ai.parse_offline(t) for t in EXAMPLES}
-    bts = {}
-    for s in STRATEGIES.all():
-        for m in MARKETS:
-            df, src = FEED.candles(m.id, "1d")
-            df = df.iloc[:-1].reset_index(drop=True)
-            r = {"source": src, "market": m.id, "tf": "1d", "bars": len(df), "round_trip_cost_bps": round_trip_bps(m.asset_class, "1d")}
-            full = backtest.run(df, s, m.asset_class, "1d")
-            r["full"] = {"metrics": full["metrics"], "equity": thin(full["equity"]), "trades": []}
-            r["buy_and_hold"] = backtest.buy_and_hold(df, m.asset_class, "1d")["metrics"]
-            t = tuner.tune(df, s, m.asset_class, "1d", trials=25)
-            t["test_equity"] = []
-            r["tuning"] = t
-            wf = backtest.walk_forward(df, s, m.asset_class, "1d",
-                                       tuner=lambda d, st, ac, tf, a, z: tuner.fit_window(d, st, ac, tf, a, z, trials=6))
-            if wf.get("equity"):
-                wf["equity"] = thin(wf["equity"])
-            r["walk_forward"] = wf
-            bts[f"{s.id}|{m.id}"] = r
-    out["backtests"] = bts
     json.dump(out, open(out_path, "w"), default=float, separators=(",", ":"))
     print(f"{out_path}: {os.path.getsize(out_path) / 1e6:.2f} MB")
 

@@ -123,13 +123,16 @@ def parse_offline(text: str) -> dict:
         else:
             le.append("rsi({rsi_n}) > 50"); notes.append("RSI above 50 filter")
     # breakout
-    if "breakout" in t or "break" in t or "new high" in t or "donchian" in t:
+    if ("breakout" in t or "break" in t or "new high" in t or "donchian" in t) and "bollinger" not in t:
         n = _num(r"(\d+)[- ]?(?:day|bar|period|candle)s?\s*(?:high|breakout|channel)", t, 20)
         params["bo"] = n; space["bo"] = [max(5, n // 2), n * 2, 1]
         le.append("close > highest(high, {bo})"); lx.append("close < lowest(low, {bo})"); notes.append(f"{n}-bar breakout")
     if "bollinger" in t:
         params.update(bb_n=20, bb_k=2.0); space.update(bb_n=[10, 40, 2], bb_k=[1.5, 3.0, 0.25])
-        le.append("close < bb_lower({bb_n}, {bb_k})"); lx.append("close > bb_mid({bb_n})"); notes.append("Bollinger lower-band entry")
+        if re.search(r"(above|over|breaks?|breakout)[^.]*upper|upper[^.]*(breakout|break)", t):   # momentum: buy strength
+            le.append("close > bb_upper({bb_n}, {bb_k})"); lx.append("close < bb_mid({bb_n})"); notes.append("Bollinger upper-band breakout")
+        else:                                                                                     # mean reversion: buy the dip
+            le.append("close < bb_lower({bb_n}, {bb_k})"); lx.append("close > bb_mid({bb_n})"); notes.append("Bollinger lower-band entry")
     if "macd" in t:
         le.append("cross_up(macd(), macd_signal())"); lx.append("cross_down(macd(), macd_signal())"); notes.append("MACD cross")
     if "stoch" in t:
@@ -147,21 +150,22 @@ def parse_offline(text: str) -> dict:
     if not le:
         tpl = READY_TEMPLATES[0]
         return {**tpl, "name": "My strategy", "description": text[:200], "allow_short": True, "stop_atr": 2.0,
-                "take_profit_r": None, "explanation": "I couldn't recognise specific rules without an LLM, so I "
-                                                      "started from an EMA 9/21 crossover. Edit the rules below."}
+                "take_profit_r": None, "explanation": "I couldn't recognise specific rules with the keyword "
+                                                      "reader, so I started from an EMA 9/21 crossover. Edit the "
+                                                      "rules below."}
     long_only = bool(re.search(r"long[- ]only|no short|only long|only buy|never short", t))
     stop_pct = _num(r"(?:stop|sl)[^.]*?(\d+(?:\.\d+)?)\s*%", t, 0.0)
     stop_atr = _num(r"(\d+(?:\.\d+)?)\s*x?\s*atr", t, 2.0)
     if stop_pct:
         stop_atr = max(0.5, round(stop_pct / 1.0, 1))   # ~1% ATR on liquid markets; refined by tuning
-        notes.append(f"{stop_pct}% stop mapped to {stop_atr}x ATR")
+        notes.append(f"{stop_pct:g}% stop mapped to {stop_atr:g}x ATR")
     tp_r = (_num(r"1\s*:\s*(\d+(?:\.\d+)?)", t, 0.0) or _num(r"(\d+(?:\.\d+)?)\s*r\b", t, 0.0)
             or _num(r"target\s*(?:of\s*)?(\d+(?:\.\d+)?)\s*(?:x|times)", t, 0.0))
 
     def mirror(expr: str) -> str:
         e = expr.replace("cross_up", "§").replace("cross_down", "cross_up").replace("§", "cross_down")
         e = e.replace("highest(high", "¤").replace("lowest(low", "highest(high").replace("¤", "lowest(low")
-        e = e.replace("bb_lower", "bb_upper") if "bb_lower" in e else e
+        e = e.replace("bb_lower", "bb_upper") if "bb_lower" in e else e.replace("bb_upper", "bb_lower")
         e = re.sub(r"close > ", "close < ", e) if "close >" in e else re.sub(r"close < ", "close > ", e)
         e = e.replace("rsi({rsi_n}) < {rsi_lo}", "rsi({rsi_n}) > {rsi_hi}").replace("rsi({rsi_n}) > 50", "rsi({rsi_n}) < 50")
         e = e.replace("stoch_k(14) < {st}", "stoch_k(14) > 100 - {st}")

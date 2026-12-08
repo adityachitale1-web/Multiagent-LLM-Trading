@@ -14,8 +14,8 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 BANNER = ('<div style="background:#2a210a;color:#ffd479;border-bottom:1px solid #6a5418;padding:6px 16px;font-size:12px">'
-          "Preview inside Claude: prices are the app's demo feed and the desk agents are its offline rule-based brains, "
-          "both recorded from the real app. Trading, the desks, strategies and backtests all work here with paper money. "
+          "Preview inside Claude: prices are the app's recorded demo feed and the desk agents are its offline rule-based "
+          "brains. Trading, the desks, your own strategies, backtests and Ask Claude all work here with paper money. "
           "The app on your computer uses live Upstox prices.</div>")
 CHARTS = '<script src="https://unpkg.com/lightweight-charts@4.2.0/dist/lightweight-charts.standalone.production.js"></script>'
 

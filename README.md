@@ -12,11 +12,36 @@ user a signal or trades a **paper** account by itself. No real money is involved
 | Page | What it does |
 |---|---|
 | **Trade** | Market list (equities, commodities, forex), live candlestick chart, paper order panel (market / limit / stop, leverage, take-profit and stop-loss), positions, orders, history and news. **Ask the desk** runs the agents on the market you're looking at. |
-| **AI Desk** | Two tabs: **Hybrid** (LLM agents + algorithms) and **Algorithmic** (algorithms only). The agents sit around a table and talk in speech bubbles as they work. Agent status cards, the desk's paper balance and equity curve, the latest decision with its full debate transcript, and a `desk.py` view of every rule the desk follows. Start, Pause, Stop, Run now, Setup (markets, timeframe, risk, leverage, limits, debate settings) and Strategies. |
-| **Strategies** | The three default strategies, plus your own. **New strategy** offers three ways in: describe it in words (the AI writes the rules), start from one of 6 ready templates, or write rules yourself. **Backtest** with Indian costs; **let the AI tune the settings** to fit your strategy to a market (train, validation, test); optional walk-forward. |
+| **AI Desk** | Two tabs: **Hybrid** (LLM agents + algorithms) and **Algorithmic** (algorithms only). The agents sit around a table and talk in speech bubbles as they work. Agent status cards, the desk's paper balance and equity curve, the latest decision with its full debate transcript, and a `desk.py` view of every rule the desk follows. Start, Pause, Stop, Run now, Setup (markets, timeframe, risk, leverage, limits, debate settings), Strategies and **Ask Claude**. |
+| **Strategies** | The three default strategies, plus your own. **New strategy** offers four ways in: talk it through with Claude, describe it in words (the AI writes the rules), start from one of 6 ready templates, or write rules yourself. **Backtest** with Indian costs; **let the AI tune the settings** to fit your strategy to a market (train, validation, test); optional walk-forward. |
 | **Results** | Hybrid desk vs algorithmic desk vs your manual trades, all on separate paper accounts. |
 
 ![Trade page](docs/screenshots/trade.png)
+
+## Ask Claude: your strategy, traded by the desk
+
+The **✦ Ask Claude** button (bottom right on every page, and on the AI Desk header) opens a chat.
+Describe your strategy in your own words, for example *"Buy when the 9 EMA crosses above the 21 EMA
+and RSI is above 50. Long only, 2 ATR stop, target 1:2. Test it on gold and add it to the algorithmic
+desk."* Claude then:
+
+1. writes the strategy in the app's rule language (the rule checker rejects anything invalid and
+   Claude fixes it),
+2. saves it, backtests it after Indian costs and tunes its settings (train, validation, one test),
+3. puts it on the desk you choose, and tells you honestly how it tested.
+
+From then on the agents trade with it. QUANT runs your rules on every closed bar, the BULL and BEAR
+debate sees each strategy's reading, and COS says in its call how the decision relates to your
+strategy (*"Your strategy: 'Gold breakout' says long."*). On the **Algorithmic** desk with only your
+strategy selected, your rules alone decide; on the **Hybrid** desk COS blends them with the analysts
+and the debate (weight θ in Setup). You can also ask why the desk made a call, or tell Claude to
+change a desk's markets, timeframe, risk or strategies.
+
+Claude can only do what the buttons on the page do: the chat's tools are the app's own API, called
+from your browser, and the app has no real-order code. To connect it, sign in with `ant auth login`
+or set `ANTHROPIC_API_KEY` in `.env`, then restart. Without Claude the chat falls back to the
+built-in keyword reader, which recognises common building blocks (moving-average crosses, RSI,
+breakouts, Bollinger, MACD, stochastic, ADX, VWAP, stops and targets).
 
 ## The agents
 
@@ -122,8 +147,10 @@ DATA_SOURCE=demo python -m pytest -q
 ```
 
 These cover look-ahead (every strategy is recomputed on data cut at random bars and must give the
-same signal), rule-language safety, NSE costs, next-bar-open fills, an offline desk cycle and the
-LLM code path with a stub model.
+same signal), rule-language safety, NSE costs, next-bar-open fills, an offline desk cycle, the
+LLM code path with a stub model, the Ask Claude endpoint, a trader's own strategy reaching QUANT and
+COS, several manual positions per market, and (with Node installed) that the preview's JavaScript
+engine gives the same signals and backtests as the Python backend.
 
 ## Design notes and limits
 
@@ -147,7 +174,12 @@ LLM code path with a stub model.
 ```
 backend/   FastAPI app: feed, news, fundamentals, indicators, rules, strategies, backtest, tuner,
            costs, risk, broker (paper), llm, agents, desk (orchestration), strategy_ai, main
-frontend/  index.html + vanilla JS modules (trade, desk, strategies, results) and CSS
+           chat (Ask Claude relay), upstox
+frontend/  index.html + vanilla JS modules (trade, desk, strategies, results, chat) and CSS
+preview/   the page that runs inside Claude with no server: build.py assembles it from the same
+           frontend; demo.js answers the API in the browser from recorded demo data; engine.js and
+           words.js are JavaScript copies of the rule language, backtester, tuner and keyword
+           reader (verify.py checks them against the backend)
 tests/     pytest suite
 data/      created at run time: paper accounts, desks, strategies, LLM cache (git-ignored)
 ```

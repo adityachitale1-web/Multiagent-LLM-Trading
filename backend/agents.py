@@ -213,8 +213,11 @@ def quant_view(results: list[dict]) -> View:
 
 # ======================================================================== debate
 def evidence_pool(views: list[View]) -> list[dict]:
-    return [{"source": v.agent, "score": v.score, "confidence": v.confidence, "fact": (v.evidence[0] if v.evidence else v.say[:80])}
-            for v in views]
+    def fact(v):
+        if v.agent == "QUANT" and v.evidence:      # every strategy's reading, including the trader's own
+            return "; ".join(v.evidence)[:240]
+        return v.evidence[0] if v.evidence else v.say[:80]
+    return [{"source": v.agent, "score": v.score, "confidence": v.confidence, "fact": fact(v)} for v in views]
 
 
 async def opening(side: str, m: Market, pool: list[dict]) -> View:
@@ -286,8 +289,16 @@ def synthesize(bull: View, bear: View) -> float:
 
 
 # ======================================================================== COS
+def trader_note(trader: list[dict] | None) -> str:
+    """One sentence on what the trader's own strategies say right now (shown in COS's call)."""
+    if not trader:
+        return ""
+    bits = [f"'{t['name']}' says {'long' if t['target'] > 0 else 'short' if t['target'] < 0 else 'stay flat'}" for t in trader[:3]]
+    return f" Your {'strategy' if len(trader) == 1 else 'strategies'}: " + ", ".join(bits) + "."
+
+
 async def cos_decide(m: Market, analysts: list[View], quant: View, debate: dict, weights: dict,
-                     position: dict | None, mode: str) -> dict:
+                     position: dict | None, mode: str, trader: list[dict] | None = None) -> dict:
     llm_score = debate["score"] if mode == "hybrid" else 0.0
     analyst_avg = (sum(v.score * v.confidence for v in analysts) / (sum(v.confidence for v in analysts) + 1e-9)) if analysts else 0.0
     if mode == "hybrid":
@@ -304,8 +315,12 @@ async def cos_decide(m: Market, analysts: list[View], quant: View, debate: dict,
             "market": m.name, "analysts": [v.to_dict() for v in analysts], "algorithmic_engine": quant.to_dict(),
             "debate": {k: v for k, v in debate.items() if k != "transcript"},
             "formula_blend_score": round(blend, 3), "current_position": position,
+            "trader_strategies": trader or [],
             "instructions": "Decide buy, sell or hold. Respect the formula blend unless the evidence clearly "
-                            "contradicts it; lower conviction when the debate delta is large or unsettled."},
+                            "contradicts it; lower conviction when the debate delta is large or unsettled. "
+                            "trader_strategies are the trader's own rules in their words with their current "
+                            "signal (+1 long, -1 short, 0 flat): they are already inside the algorithmic score, "
+                            "so do not double count them, but say in one clause how your call relates to them."},
             COS_SCHEMA, cos=True)
     if out:
         act = out.get("action", "hold")
@@ -317,10 +332,11 @@ async def cos_decide(m: Market, analysts: list[View], quant: View, debate: dict,
     side_txt = {"buy": "long", "sell": "short", "hold": "flat"}[act]
     if mode == "hybrid":
         say = (f"Blend {blend:+.2f} (debate {llm_score:+.2f}, analysts {analyst_avg:+.2f}, algos {quant.score:+.2f}); "
-               f"δ {delta:.2f}{' unsettled' if unsettled else ''}. Leaning {side_txt}, conviction {conviction:.2f}.")
+               f"δ {delta:.2f}{' unsettled' if unsettled else ''}. Leaning {side_txt}, conviction {conviction:.2f}."
+               + trader_note(trader))
         minority = debate.get("minority", "")
     else:
-        say = f"Algorithms say {quant.score:+.2f}. Leaning {side_txt}, conviction {conviction:.2f}."
+        say = f"Algorithms say {quant.score:+.2f}. Leaning {side_txt}, conviction {conviction:.2f}." + trader_note(trader)
         minority = ""
     return {"action": act, "score": blend, "conviction": conviction, "say": say,
             "rationale": say, "minority_report": minority, "brain": "rules"}

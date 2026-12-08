@@ -3,6 +3,7 @@ import { renderTrade } from "./trade.js";
 import { renderDesk } from "./desk.js";
 import { renderStrategies } from "./strategies.js";
 import { renderResults } from "./results.js";
+import { mountChat } from "./chat.js";
 
 export const state = { markets: [], byId: {}, status: {} };
 
@@ -50,6 +51,7 @@ function drawDataChip(s) {
   state.timeframes = m.timeframes;
   m.markets.forEach((x) => (state.byId[x.id] = x));
   window.addEventListener("hashchange", route);
+  mountChat();
   await refreshHeader();
   setInterval(refreshHeader, 15000);
   route();

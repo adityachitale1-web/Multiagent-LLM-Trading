@@ -1,6 +1,12 @@
-// Preview backend for the Claude page: everything the FastAPI server does, answered in the browser
-// from data recorded out of the real app (demo price feed, offline rule-based agents).
+// Preview backend for the Claude page: everything the FastAPI server does, answered in the browser.
+// Prices, headlines and the analysts' and debaters' words are recorded from the real app (demo price
+// feed, offline rule-based agents). Strategies are live: engine.js is a JavaScript copy of the
+// backend's rule language, backtester and tuner, so your own strategies are checked, tested and
+// traded here, and QUANT, COS, RISK and EXEC decide afresh on every cycle.
 // No network calls, paper money only. Built into the preview by preview/build.py.
+import * as E from "./engine.js";
+import { fromText } from "./words.js";
+
 window.confirm = () => true; // dialogs are not available inside Claude
 try { window.localStorage.getItem("x"); } catch {
   const mem = {};
@@ -133,7 +139,23 @@ const BROKER = {
   },
 };
 
-// ------------------------------------------------------------------ desks (replay of recorded agent cycles)
+// ------------------------------------------------------------------ bars for the strategy engine
+const frames = {};
+function frame(mid, tf) {          // closed bars only, as columns
+  const key = `${mid}|${tf}`;
+  if (!frames[key]) {
+    const raw = D.candles[key] || fail(`No candles for ${mid} ${tf}`);
+    const f = { time: [], open: [], high: [], low: [], close: [], volume: [] };
+    for (const [t, o, h, l, c, v] of raw.slice(0, -1)) { f.time.push(t); f.open.push(o); f.high.push(h); f.low.push(l); f.close.push(c); f.volume.push(v ?? 0); }
+    frames[key] = f;
+  }
+  return frames[key];
+}
+
+// ------------------------------------------------------------------ desks
+// One cycle = the recorded analysts and debate for that market, then QUANT, COS, RISK and EXEC worked
+// out live (same formulas as backend/desk.py, agents.py and risk.py) from the strategies on the desk,
+// the desk's settings, the current price and the paper account.
 const DESKS = {};
 function makeDesk(name) {
   const rec = D.desks[name];
@@ -145,59 +167,178 @@ const pub = (d) => ({ name: d.name, status: d.status, status_note: d.status_note
   decisions: d.decisions.slice(0, 50), transcript: d.transcript.slice(-150), busy_market: d.busy_market, cycles: d.cycles, brains: d.brains });
 function setAgent(d, ev) { const a = d.agents.find((x) => x.id === ev.agent); if (a) Object.assign(a, { state: ev.state, value: ev.value, detail: ev.detail }); }
 
-async function replay(d, mid) {
+const sg = (x, k = 2) => (x >= 0 ? "+" : "") + x.toFixed(k);
+const money = (x, k = 0) => Number(x).toLocaleString("en-US", { minimumFractionDigits: k, maximumFractionDigits: k });
+const gnum = (x, k = 6) => String(+Number(x).toPrecision(k));
+const clip = (x, lo = -1, hi = 1) => Math.max(lo, Math.min(hi, x));
+const sideWord = (t) => (t > 0 ? "long" : t < 0 ? "short" : "stay flat");
+
+function quantView(rows, base) {
+  if (!rows.length) return { ...base, score: 0, confidence: 0, say: "No strategies selected.", evidence: [] };
+  const sc = clip(rows.reduce((t, r) => t + r.target, 0) / rows.length);
+  const parts = rows.map((r) => `${r.name} ${sg(r.target)}`);
+  const agree = rows.filter((r) => sc !== 0 && Math.sign(r.target) === Math.sign(sc)).length;
+  return { ...base, score: sc, confidence: 0.3 + 0.6 * (sc ? agree / rows.length : 0.2),
+    say: parts.join("; ") + `. Algo score ${sg(sc)}` + (sc ? `, ${agree}/${rows.length} agree.` : "."), evidence: parts };
+}
+
+function cosDecide(analysts, quant, debate, weights, hybrid, trader) {
+  const llm = hybrid ? debate.score || 0 : 0;
+  const cs = analysts.reduce((t, v) => t + v.confidence, 0);
+  const avg = analysts.length ? analysts.reduce((t, v) => t + v.score * v.confidence, 0) / (cs + 1e-9) : 0;
+  const blend = hybrid ? clip((weights.llm ?? 0.5) * (0.6 * llm + 0.4 * avg) + (weights.algo ?? 0.5) * quant.score) : quant.score;
+  const delta = debate.delta || 0, unsettled = !!debate.unsettled;
+  const conviction = Math.abs(blend) * (1 - Math.min(delta, 0.9)) * (unsettled ? 0.5 : 1);
+  const action = blend > 0 ? "buy" : blend < 0 ? "sell" : "hold";
+  const lean = { buy: "long", sell: "short", hold: "flat" }[action];
+  const note = trader.length ? ` Your ${trader.length === 1 ? "strategy" : "strategies"}: ` + trader.slice(0, 3).map((t) => `'${t.name}' says ${sideWord(t.target)}`).join(", ") + "." : "";
+  const say = (hybrid ? `Blend ${sg(blend)} (debate ${sg(llm)}, analysts ${sg(avg)}, algos ${sg(quant.score)}); δ ${delta.toFixed(2)}${unsettled ? " unsettled" : ""}. Leaning ${lean}, conviction ${conviction.toFixed(2)}.`
+    : `Algorithms say ${sg(quant.score)}. Leaning ${lean}, conviction ${conviction.toFixed(2)}.`) + note;
+  return { action, score: blend, conviction, say, minority: hybrid ? debate.minority || "" : "" };
+}
+
+// RISK: sizes the trade or refuses it (backend/risk.py; the demo feed has no exchange hours).
+function riskEvaluate(acct, m, direction, conviction, atr, price, st) {
+  const eq = acct.equity, f = fx(m.currency), checks = [], reasons = [];
+  const lev = Math.max(1, Math.min(+(st.leverage?.[m.asset_class] ?? 1), m.max_leverage));
+  const check = (name, ok, detail) => { checks.push([name, !!ok, detail]); return ok; };
+  const veto = (why) => ({ verdict: "veto", qty: 0, leverage: lev, stop: null, take_profit: null, reasons: [why], checks });
+  const same = acct.positions.filter((x) => x.market === m.id);
+  if (!check("Daily loss limit", acct.today_pnl > -st.daily_loss_limit, `today ₹${money(acct.today_pnl)} vs limit -₹${money(st.daily_loss_limit)}`)) return veto("Daily loss limit reached: desk takes no new trades today.");
+  if (!check("Max open positions", acct.positions.length < st.max_open || same.length, `${acct.positions.length} open, max ${st.max_open}`)) return veto(`Desk is full (${st.max_open} positions).`);
+  if (same.length && same[0].qty > 0 === direction > 0) { check("No pyramiding", false, "already positioned in this direction"); return veto("Already holding this direction; no adding."); }
+  if (!check("Stop distance", atr > 0, `ATR ${gnum(atr || 0, 4)}`)) return veto("No volatility estimate yet (ATR missing).");
+  let mult = clip(Math.abs(conviction), 0, 1), verdict = "approve";
+  if (acct.drawdown_pct <= -15) { mult *= 0.5; reasons.push("Drawdown brake: account >15% below peak, size halved."); verdict = "resize"; }
+  check("Drawdown brake", acct.drawdown_pct > -15, `drawdown ${acct.drawdown_pct.toFixed(1)}%`);
+  const stopMult = +(st.stop_atr ?? 2), stopDist = stopMult * atr;
+  let qty = (eq * st.risk_per_trade) / 100 * mult / (stopDist * f);
+  const maxMargin = eq * 0.1, margin = (qty * price * f) / lev;
+  if (margin > maxMargin) { qty = (maxMargin * lev) / (price * f); reasons.push("Capped at 10% of equity per instrument."); verdict = "resize"; }
+  check("Instrument cap 10%", true, `margin ₹${money(Math.min(margin, maxMargin))} of ₹${money(maxMargin)}`);
+  const sectorMargin = acct.positions.filter((x) => mkt(x.market).sector === m.sector).reduce((t, x) => t + x.margin_inr, 0);
+  const room = eq * 0.25 - sectorMargin;
+  if (room <= 0) { check("Sector cap 25%", false, `${m.sector} already at ₹${money(sectorMargin)}`); return veto(`${m.sector} sector already uses 25% of equity.`); }
+  if ((qty * price * f) / lev > room) { qty = (room * lev) / (price * f); reasons.push(`Trimmed to stay under the 25% ${m.sector} sector cap.`); verdict = "resize"; }
+  check("Sector cap 25%", true, `${m.sector} margin after trade within cap`);
+  if ((qty * price * f) / lev > acct.cash * 0.98) { qty = (acct.cash * 0.98 * lev) / (price * f); reasons.push("Trimmed to available paper cash."); verdict = "resize"; }
+  qty = +(Math.floor(qty / m.lot + 1e-9) * m.lot).toFixed(8);
+  if (qty <= 0) { check("Minimum size", false, "size rounds to zero"); return veto("Position would be smaller than one lot."); }
+  const stop = price - direction * stopDist;
+  const tp = st.take_profit_r ? price + direction * stopDist * +st.take_profit_r : null;
+  if (!reasons.length) reasons.push(`Risking ${(st.risk_per_trade * mult).toFixed(2)}% of equity with a ${gnum(stopMult)}xATR stop.`);
+  return { verdict, qty, leverage: lev, stop, take_profit: tp, reasons, checks };
+}
+
+async function cycle(d, mid) {
   const evs = d.cycleFor[mid];
   if (!evs) return;
-  const name = d.name, acct = BROKER.accts[name], m = mkt(mid);
-  const out = (ev) => { const e = { ...clone(ev), desk: name, ts: Date.now() / 1000 }; if (e.type === "agent_state") setAgent(d, e); if (e.type === "speech") { d.transcript.push(e); } emit(e); return e; };
+  const name = d.name, hybrid = name === "hybrid", m = mkt(mid), st = d.settings, tf = st.timeframe;
+  const rec = evs.find((e) => e.type === "decision").decision;
+  const out = (ev) => { const e = { ...clone(ev), desk: name, ts: Date.now() / 1000 }; if (e.type === "agent_state") setAgent(d, e); if (e.type === "speech") d.transcript.push(e); emit(e); return e; };
+  const state = (agent, stt, value = "", detail = "") => out({ type: "agent_state", agent, state: stt, value, detail });
   const say = async (agent, to, text, kind) => { out({ type: "speech", agent, to, text, kind, market: mid }); await pace(d, text); };
-  let override = null;
-  for (let i = 0; i < evs.length; i++) {
-    const ev = evs[i];
-    if (d.status === "stopped") break;
-    if (ev.type === "cycle_start") { d.busy_market = mid; out(ev); continue; }
-    if (ev.type === "cycle_end") { d.busy_market = null; out(ev); continue; }
-    // RISK checks the live paper account before it sizes: no pyramiding, max open positions.
-    if (ev.type === "agent_state" && ev.agent === "RISK" && ev.state === "working" && !override) {
-      const dec = evs.find((e) => e.type === "decision").decision;
-      if (dec.outcome.type === "trade") {
-        const held = acct.positions.find((p) => p.market === mid);
-        const want = dec.outcome.side === "buy" ? 1 : -1;
-        if (held && Math.sign(held.qty) === want) override = { type: "hold", reason: "existing position kept", say: `Already ${want > 0 ? "long" : "short"} ${m.name}; the call doesn't reverse it. Holding.`, value: "HOLD" };
-        else if (!held && acct.positions.length >= d.settings.max_open) override = { type: "veto", reason: `Desk is full (${acct.positions.length} positions).`, say: `No. Desk is full (${acct.positions.length} positions).`, value: "VETO" };
-        if (held && Math.sign(held.qty) !== want) {
-          const r = BROKER.close(acct, held, Math.abs(held.qty), px(mid), "signal");
-          emit({ type: "broker_event", account: name });
-          await say("EXEC", "COS", `Closed ${m.name} ${want > 0 ? "short" : "long"} at ${px(mid).toFixed(m.decimals)}, P&L ₹${Math.round(r.pnl_inr).toLocaleString("en-IN")}.`, "exec");
-        }
-      }
-      if (override) {
-        out(ev);
-        out({ type: "agent_state", agent: "RISK", state: "done", value: override.value, detail: override.reason });
-        await say("RISK", "COS", override.say, "risk");
-        // skip the recorded RISK/EXEC steps; jump to the decision
-        i = evs.findIndex((e) => e.type === "decision") - 1;
-        continue;
-      }
+  const fmt = (x) => money(x, m.decimals);
+  d.busy_market = mid;
+  try {
+    const f = frame(mid, tf), snap = E.snapshot(f), price = px(mid);
+    // QUANT: the desk's strategies on closed bars, with tuned settings where a backtest fitted them
+    const qres = [];
+    for (const sid of st.strategies) {
+      const s = STRATS.find((x) => x.id === sid);
+      if (!s) continue;
+      const tgt = E.target(s, f, s.last_backtest?.tuned_params?.[`${mid}|${tf}`] || null);
+      const row = { id: s.id, name: s.name, target: tgt[tgt.length - 1] };
+      if (s.source !== "default") Object.assign(row, { yours: true, words: (s.user_text || s.description || "").slice(0, 300),
+        rules: Object.fromEntries(["long_entry", "long_exit", "short_entry", "short_exit"].filter((k) => s[k]).map((k) => [k, s[k]])) });
+      qres.push(row);
     }
-    if (ev.type === "decision") {
-      const dec = clone(ev.decision);
-      dec.time = now();
-      if (override) dec.outcome = { type: override.type, reason: override.reason };
-      else if (dec.outcome.type === "trade") {
-        const o = dec.outcome;
-        try { BROKER.marketOrder(name, mid, o.side, o.qty, o.risk?.leverage || 1, o.risk?.stop || null, o.risk?.take_profit || null, name, o.avg_price); }
-        catch (e) { dec.outcome = { type: "veto", reason: e.message }; }
-      }
-      d.decisions.unshift(dec); d.cycles += 1;
-      emit({ type: "decision", desk: name, decision: dec, ts: Date.now() / 1000 });
-      emit({ type: "account", desk: name });
-      continue;
+    const quant = quantView(qres, rec.quant);
+    // recorded part of the cycle: the frame, the analysts and the debate
+    let framed = false;
+    for (const ev of evs) {
+      if (d.status === "stopped") return;
+      if (ev.type === "agent_state" && ev.agent === "COS") break;
+      if (ev.type === "cycle_start") { out(ev); continue; }
+      if (ev.type === "speech" && ev.agent === "COS" && !framed) {
+        framed = true;
+        await say("COS", "ALL", `New ${tf} bar on ${m.name} at ${fmt(price)} (demo data). ${hybrid ? "Analysts, your reads please." : "QUANT, run the strategies."}`, "frame");
+      } else if (ev.type === "agent_state" && ev.agent === "QUANT" && ev.state === "done") state("QUANT", "done", sg(quant.score), quant.say.slice(0, 80));
+      else if (ev.type === "speech" && ev.agent === "QUANT") await say("QUANT", "COS", quant.say, "analysis");
+      else { out(ev); if (ev.type === "speech") await pace(d, ev.text); }
     }
-    out(ev);
-    if (ev.type === "speech") await pace(d, ev.text);
+    // COS
+    state("COS", "working", "", "deciding");
+    const analysts = hybrid ? rec.analysts : [], debate = hybrid ? rec.debate : { score: 0, delta: 0, rounds: 0, unsettled: false };
+    const call = cosDecide(analysts, quant, debate, st.weights || {}, hybrid, qres.filter((r) => r.yours));
+    state("COS", "done", call.action.toUpperCase(), call.say.slice(0, 80));
+    await say("COS", "RISK", call.say, "decision");
+    const outcome = await act(d, m, call, snap, price, { say, state, fmt });
+    const raw = D.candles[`${mid}|${tf}`].slice(-80);
+    const dec = { ...clone(rec), id: `${mid}-${f.time[f.time.length - 1]}-${name}-${d.cycles}`, tf, bar_time: f.time[f.time.length - 1], time: now(), price,
+      action: call.action, score: call.score, conviction: call.conviction, cos_say: call.say, minority_report: call.minority, quant, strategies: qres,
+      outcome, snapshot: snap, chart: raw.map(([time, open, high, low, close]) => ({ time, open, high, low, close })) };
+    d.decisions.unshift(dec); d.cycles += 1;
+    emit({ type: "decision", desk: name, decision: dec, ts: Date.now() / 1000 });
+  } catch (e) {
+    console.error(e);
+    await say("COS", "ALL", `Cycle on ${m.name} failed: ${e.message}`, "error");
+  } finally {
+    d.busy_market = null;
+    d.agents.filter((x) => x.state === "working").forEach((x) => state(x.id, "idle"));
+    emit({ type: "cycle_end", market: mid, desk: name, ts: Date.now() / 1000 });
+    emit({ type: "account", desk: name });
   }
-  d.busy_market = null;
+}
+
+// What the desk does with COS's call (Desk.act in backend/desk.py).
+async function act(d, m, call, snap, price, { say, state, fmt }) {
+  const st = d.settings, name = d.name, acct = BROKER.accts[name], score = call.score;
+  const direction = call.action === "buy" ? 1 : call.action === "sell" ? -1 : 0;
+  const position = acct.positions.find((x) => x.market === m.id);
+  if (position) {
+    const held = position.qty > 0 ? 1 : -1;
+    if (direction === -held && Math.abs(score) >= st.exit_threshold) {
+      state("EXEC", "working", "", "closing");
+      const r = BROKER.close(acct, position, Math.abs(position.qty), price, "signal flip");
+      emit({ type: "broker_event", account: name });
+      await say("EXEC", "COS", `Closed ${m.name} ${held > 0 ? "long" : "short"} at ${fmt(price)}, P&L ₹${money(r.pnl_inr)}.`, "exec");
+      state("EXEC", "done", "CLOSED", m.name);
+    } else {
+      await say("RISK", "COS", `Already ${held > 0 ? "long" : "short"} ${m.name}; the call doesn't reverse it. Holding.`, "risk");
+      return { type: "hold", reason: "existing position kept" };
+    }
+  }
+  if (direction === 0 || Math.abs(score) < st.entry_threshold || call.conviction <= 0) {
+    await say("RISK", "COS", `Score ${sg(score)} is inside the ±${(+st.entry_threshold).toFixed(2)} no-trade band. No order.`, "risk");
+    state("RISK", "done", "PASS", "no trade");
+    return { type: "no_trade", reason: "below entry threshold" };
+  }
+  state("RISK", "working", "", "sizing");
+  const dec = riskEvaluate(BROKER.snapshot(name), m, direction, call.conviction, snap.atr14, price, st);
+  state("RISK", "done", dec.verdict.toUpperCase(), dec.reasons.join("; ").slice(0, 80));
+  if (dec.verdict === "veto") { await say("RISK", "COS", "No. " + dec.reasons.join(" "), "risk"); return { type: "veto", risk: dec }; }
+  await say("RISK", "EXEC", `${dec.verdict === "approve" ? "Approved" : "Approved, resized"}: ${direction > 0 ? "buy" : "sell"} ${gnum(dec.qty)} ${m.id} at ${gnum(dec.leverage)}x`
+    + (dec.stop ? `, stop ${fmt(dec.stop)}` : "") + (dec.take_profit ? `, target ${fmt(dec.take_profit)}` : "") + ". " + dec.reasons.join(" "), "risk");
+  state("EXEC", "working", "", "TWAP");
+  const n = Math.max(1, Math.trunc(st.twap_slices ?? 3));
+  let slices = Array.from({ length: n }, () => Math.floor(dec.qty / n / m.lot + 1e-9) * m.lot);
+  slices[n - 1] = +(dec.qty - slices.slice(0, -1).reduce((t, x) => t + x, 0)).toFixed(8);
+  slices = slices.filter((x) => x > 0);
+  const fills = [];
+  let filled = 0, notional = 0;
+  for (let i = 0; i < slices.length; i++) {
+    try {
+      const r = BROKER.marketOrder(name, m.id, direction > 0 ? "buy" : "sell", slices[i], dec.leverage, dec.stop, dec.take_profit, name === "hybrid" ? "COS" : "QUANT");
+      fills.push({ qty: slices[i], price: r.price }); filled += slices[i]; notional += slices[i] * r.price;
+    } catch (e) { await say("EXEC", "RISK", `Slice ${i + 1} rejected: ${e.message}`, "exec"); break; }
+    if (i < slices.length - 1 && +st.pace > 0) await sleep(1500 * +st.pace);
+  }
+  if (!fills.length) { state("EXEC", "done", "FAILED", ""); return { type: "failed" }; }
+  const avg = notional / filled, shortfall = (avg / price - 1) * 1e4 * direction;
+  await say("EXEC", "COS", `Filled ${gnum(filled)} ${m.id} in ${fills.length} TWAP slices, average ${fmt(avg)} vs arrival ${fmt(price)} (${sg(shortfall, 1)} bps slippage).`, "exec");
+  state("EXEC", "done", "FILLED", `${gnum(filled)} ${m.id}`);
+  return { type: "trade", side: direction > 0 ? "buy" : "sell", qty: filled, avg_price: avg, arrival: price, shortfall_bps: shortfall, fills, risk: dec };
 }
 async function pace(d, text) { const p = +d.settings.pace; if (p > 0) await sleep(1000 * p * Math.min(4.5, Math.max(1.4, text.length / 28))); else await sleep(30); }
 
@@ -213,7 +354,7 @@ async function worker(d) {
         continue;
       }
       const mid = d.queue.shift();
-      await replay(d, mid);
+      await cycle(d, mid);
       await sleep(800);
     }
   } finally { d.working = false; }
@@ -222,7 +363,17 @@ function setStatus(d, status, note) { d.status = status; d.status_note = note; e
 
 // ------------------------------------------------------------------ strategies
 let STRATS = null;
-const BUILTIN_BT = (sid, mid) => D.backtests[`${sid}|${mid}`];
+function ruleStrategy(b, id, keep = {}) {
+  const sp = b.spec || {};
+  const s = { id, name: b.name || "My strategy", description: sp.description || "", kind: "rules", params: { ...(sp.params || {}) }, param_space: { ...(sp.param_space || {}) },
+    builtin: null, long_entry: sp.long_entry || "", long_exit: sp.long_exit || "", short_entry: sp.short_entry || "", short_exit: sp.short_exit || "",
+    allow_short: sp.allow_short !== false, stop_atr: sp.stop_atr === undefined ? 2.0 : sp.stop_atr, take_profit_r: sp.take_profit_r ?? null,
+    source: keep.source || b.source || "rules", citation: "", user_text: keep.user_text ?? b.user_text ?? "", last_backtest: null };
+  const errs = E.validateStrategy(s);
+  if (errs.length) fail(errs.join("; "));
+  return s;
+}
+const tick0 = () => sleep(20);     // let the page paint between heavy steps
 
 // ------------------------------------------------------------------ routes
 const routes = [
@@ -233,7 +384,7 @@ const routes = [
   ["GET", /^\/api\/candles\/(\w+)$/, (m, b, qs) => {
     const tf = qs.get("tf") || "1h", lim = +(qs.get("limit") || 600);
     const raw = D.candles[`${m[1]}|${tf}`] || fail("No candles");
-    const c = raw.slice(-lim).map(([time, open, high, low, close]) => ({ time, open, high, low, close, volume: 0 }));
+    const c = raw.slice(-lim).map(([time, open, high, low, close, volume = 0]) => ({ time, open, high, low, close, volume }));
     const last = c[c.length - 1], p = px(m[1]);
     c[c.length - 1] = { ...last, close: p, high: Math.max(last.high, p), low: Math.min(last.low, p) };
     return { source: "demo", candles: c };
@@ -265,9 +416,11 @@ const routes = [
   ["GET", /^\/api\/desk\/(\w+)$/, (m) => pub(DESKS[m[1]] || fail("Unknown desk"))],
   ["POST", /^\/api\/desk\/(\w+)\/settings$/, (m, b) => {
     const d = DESKS[m[1]] || fail("Unknown desk");
-    if (b.strategies) b.strategies.forEach((s) => { if (!["tsmom", "reversal", "breakout"].includes(s)) fail("The preview's recorded debates use the three default strategies. Your own strategies run in the full app."); });
-    if (b.timeframe && b.timeframe !== d.settings.timeframe) fail("The preview recorded 1h debates only. Other timeframes run in the full app.");
-    Object.assign(d.settings, b); return pub(d);
+    const clean = Object.fromEntries(Object.entries(b).filter(([k]) => k in d.settings));
+    if (clean.markets) { clean.markets.forEach((id) => mkt(id)); if (!clean.markets.length) fail("pick at least one market"); }
+    if (clean.timeframe && !D.markets.timeframes.includes(clean.timeframe)) fail("bad timeframe");
+    if (clean.strategies) clean.strategies = clean.strategies.filter((id) => STRATS.some((x) => x.id === id));
+    Object.assign(d.settings, clean); return pub(d);
   }],
   ["POST", /^\/api\/desk\/(\w+)\/(start|pause|stop|run)$/, (m, b, qs) => {
     const d = DESKS[m[1]] || fail("Unknown desk"), act = m[2];
@@ -283,30 +436,36 @@ const routes = [
     return pub(d);
   }],
   ["GET", /^\/api\/strategies$/, () => ({ ...D.strategies, strategies: clone(STRATS) })],
-  ["POST", /^\/api\/strategies\/from-text$/, (m, b) => {
-    const key = Object.keys(D.examples).find((k) => k.toLowerCase().replace(/\W/g, "") === (b.text || "").toLowerCase().replace(/\W/g, ""));
-    if (!key) fail("This preview can only read the three example descriptions shown in the box. The full app reads any description you type.");
-    return { ...clone(D.examples[key]), parsed_by: "offline parser (recorded)" };
+  ["POST", /^\/api\/strategies\/from-text$/, (m, b) => fromText(String(b.text || ""), D.strategies.guide, D.strategies.templates)],
+  ["POST", /^\/api\/strategies$/, (m, b) => { const s = ruleStrategy(b, "u_" + Math.random().toString(16).slice(2, 10)); STRATS.push(s); return s; }],
+  ["PUT", /^\/api\/strategies\/(\w+)$/, (m, b) => {
+    const i = STRATS.findIndex((x) => x.id === m[1]);
+    if (i < 0) fail("Not found");
+    if (STRATS[i].source === "default") fail("Default strategies can't be edited; tune them or make a copy.");
+    STRATS[i] = ruleStrategy(b, m[1], STRATS[i]);
+    return STRATS[i];
   }],
-  ["POST", /^\/api\/strategies$/, (m, b) => {
-    const s = { id: "u" + seq++, name: b.name, kind: "rules", source: b.source || "user", user_text: b.user_text || "", citation: "", builtin: null, last_backtest: null, take_profit_r: null, stop_atr: 2, ...b.spec };
-    STRATS.push(s); return s;
+  ["DELETE", /^\/api\/strategies\/(\w+)$/, (m) => {
+    STRATS = STRATS.filter((x) => x.id !== m[1]);
+    Object.values(DESKS).forEach((d) => (d.settings.strategies = d.settings.strategies.filter((x) => x !== m[1])));
+    return { ok: true };
   }],
-  ["PUT", /^\/api\/strategies\/(\w+)$/, (m, b) => { const s = STRATS.find((x) => x.id === m[1]) || fail("Not found"); Object.assign(s, { name: b.name }, b.spec); return s; }],
-  ["DELETE", /^\/api\/strategies\/(\w+)$/, (m) => { STRATS = STRATS.filter((x) => x.id !== m[1]); return { ok: true }; }],
   ["POST", /^\/api\/strategies\/(\w+)\/backtest$/, async (m, b) => {
     const s = STRATS.find((x) => x.id === m[1]) || fail("Not found");
-    const r = BUILTIN_BT(s.id, b.market);
-    if (!r) fail("The preview has backtests recorded for the three default strategies only. Run the full app to test and tune your own.");
-    await sleep(b.tune ? 900 : 300);
-    const out = clone(r);
-    if (!b.tune) delete out.tuning;
-    if (!b.walk_forward) delete out.walk_forward;
-    const lb = s.last_backtest || {};
-    if (out.tuning) (lb.tuned_params = lb.tuned_params || {})[`${b.market}|1d`] = out.tuning.best_params;
-    lb.summary = { market: b.market, tf: "1d", ...Object.fromEntries(["sharpe", "total_return_pct", "max_drawdown_pct", "trades"].map((k) => [k, out.full.metrics[k]])) };
+    const mk = mkt(b.market || "GOLD"), tf = b.tf || "1d", ac = mk.asset_class, f = frame(mk.id, tf);
+    await tick0();
+    const out = { source: "demo", market: mk.id, tf, bars: f.close.length, round_trip_cost_bps: E.roundTripBps(ac, tf) };
+    out.full = E.run(f, s, ac, tf);
+    out.buy_and_hold = E.buyAndHold(f, ac, tf).metrics;
+    const lb = s.last_backtest || {}, tunable = Object.keys(s.param_space || {}).length > 0;
+    if (b.tune && tunable) {
+      await tick0();
+      out.tuning = E.tune(f, s, ac, tf);
+      (lb.tuned_params = lb.tuned_params || {})[`${mk.id}|${tf}`] = out.tuning.best_params;
+    }
+    if (b.walk_forward) { await tick0(); out.walk_forward = E.walkForward(f, s, ac, tf, { trials: tunable ? 10 : 0 }); }
+    lb.summary = { market: mk.id, tf, ...Object.fromEntries(["sharpe", "total_return_pct", "max_drawdown_pct", "trades"].map((k) => [k, out.full.metrics[k]])) };
     s.last_backtest = lb;
-    if (b.tf !== "1d") setTimeout(() => emit({ type: "preview_note", text: "The preview recorded daily (1d) backtests, so this shows 1d. Other timeframes run in the full app." }), 50);
     return out;
   }],
 ];

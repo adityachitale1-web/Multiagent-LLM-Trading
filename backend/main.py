@@ -11,7 +11,7 @@ from fastapi.responses import FileResponse, HTMLResponse, RedirectResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
-from . import backtest, config, llm, strategy_ai, tuner
+from . import backtest, chat, config, llm, strategy_ai, tuner
 from .broker import ACCOUNTS, BROKER, BrokerError
 from .costs import round_trip_bps
 from .desk import BUS, DEFAULT_SETTINGS, DESKS, runner
@@ -93,7 +93,8 @@ def status():
     return {"data_source": config.DATA_SOURCE, "agent_brain": llm.AGENT_LLM.label, "cos_brain": llm.COS_LLM.label,
             "agent_error": llm.AGENT_LLM.last_error, "cos_error": llm.COS_LLM.last_error,
             "base_currency": config.BASE_CURRENCY, "paper_only": True,
-            "live": FEED.live(), "upstox": UPSTOX.status(), "data_errors": dict(list(FEED.errors.items())[:10])}
+            "live": FEED.live(), "upstox": UPSTOX.status(), "data_errors": dict(list(FEED.errors.items())[:10]),
+            "chat": {"claude": chat.available(), "model": config.ANTHROPIC_MODEL}}
 
 
 # ------------------------------------------------------------------ Upstox login (data only)
@@ -365,6 +366,22 @@ async def run_backtest(sid: str, b: BtIn):
         STRATEGIES.save()
         return out
     return await asyncio.to_thread(work)
+
+
+# ------------------------------------------------------------------ Ask Claude (chat panel)
+class ChatIn(BaseModel):
+    system: str = ""
+    messages: list
+    tools: list = []
+
+
+@app.post("/api/chat")
+async def chat_turn(b: ChatIn):
+    """One Claude turn for the chat panel. The browser runs the tools through this same API."""
+    try:
+        return await chat.turn(b.system, b.messages, b.tools)
+    except chat.ChatUnavailable as e:
+        _err(e, 503)
 
 
 # ------------------------------------------------------------------ live stream

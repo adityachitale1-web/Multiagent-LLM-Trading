@@ -1,5 +1,6 @@
 import { api, $, $$, h, esc, inr, num, pct, cls, signed, ago, timeStr, toast, onLive, latestQuotes, makeChart } from "./ui.js";
 import { state } from "./app.js";
+import { openChat } from "./chat.js";
 
 let mode = localStorage.getItem("navtark.desk") || "hybrid";
 
@@ -47,6 +48,7 @@ export async function renderDesk(view) {
     <button class="btn" id="dk-run" title="Run one decision cycle on every desk market now">⚡ Run now</button>
     <button class="btn" id="dk-setup">Setup</button>
     <button class="btn" id="dk-strats">Strategies</button>
+    <button class="btn primary" id="dk-ask" title="Describe your strategy in your own words; Claude writes the rules and puts them on this desk">✦ Ask Claude</button>
   </div>
   <div class="notice" id="dk-notice">—</div>
   <div class="tape"><div class="inner" id="tape"></div></div>
@@ -310,6 +312,9 @@ ${mode === "hybrid" ? `  weights θ        ${n(`LLM ${s.weights.llm} · algo ${s
   $("#dk-stop").onclick = () => { if (confirm("Stop the desk and close all of its paper positions?")) act("stop")(); };
   $("#dk-setup").onclick = () => setupModal();
   $("#dk-strats").onclick = () => strategyModal();
+  $("#dk-ask").onclick = () => openChat();
+  const onChanged = (e) => { if (e.detail?.what === "desk") load(); };
+  window.addEventListener("navtark:changed", onChanged);
 
   function modal(html) {
     const bg = h(`<div class="modal-bg"><div class="modal">${html}</div></div>`);
@@ -356,10 +361,10 @@ ${mode === "hybrid" ? `  weights θ        ${n(`LLM ${s.weights.llm} · algo ${s
     const { strategies } = await api("/api/strategies");
     let chosen = [...desk.settings.strategies];
     const bg = modal(`<h3>Strategies this desk runs</h3>
-      <p class="muted">QUANT averages the signals of the strategies you pick. The three defaults are the best-evidenced rules from the research; your own strategies appear here once saved.</p>
+      <p class="muted">QUANT averages the signals of the strategies you pick, the debate sees each reading, and COS says how its call relates to your own strategies. The three defaults are the best-evidenced rules from the research; yours appear here once saved. To trade only your logic, pick just your strategy on the Algorithmic desk.</p>
       ${strategies.map((s) => `<div class="opt ${chosen.includes(s.id) ? "sel" : ""}" data-id="${s.id}"><b>${esc(s.name)} ${s.source === "default" ? '<span class="badge">default</span>' : '<span class="badge">yours</span>'}</b>
         <span>${esc(s.description || s.user_text || "")}${s.citation ? `<br><i>${esc(s.citation)}</i>` : ""}</span></div>`).join("")}
-      <div class="foot"><a class="btn" href="#strategies">+ New strategy</a><span style="flex:1"></span><button class="btn" id="st-close">Close</button><button class="btn primary" id="st-save">Use selected</button></div>`);
+      <div class="foot"><a class="btn" href="#strategies">+ New strategy</a><button class="btn" id="st-ask">✦ Describe one to Claude</button><span style="flex:1"></span><button class="btn" id="st-close">Close</button><button class="btn primary" id="st-save">Use selected</button></div>`);
     $$(".opt", bg).forEach((o) => (o.onclick = () => { const id = o.dataset.id; chosen = chosen.includes(id) ? chosen.filter((x) => x !== id) : [...chosen, id]; o.classList.toggle("sel"); }));
     $("#st-close", bg).onclick = () => bg.remove();
     $("#st-save", bg).onclick = async () => {
@@ -367,6 +372,7 @@ ${mode === "hybrid" ? `  weights θ        ${n(`LLM ${s.weights.llm} · algo ${s
       desk = await api(`/api/desk/${mode}/settings`, { method: "POST", body: { strategies: chosen } }); bg.remove(); load();
     };
     $("a.btn", bg).onclick = () => bg.remove();
+    $("#st-ask", bg).onclick = () => { bg.remove(); openChat(); };
   }
 
   // ------------------------------------------------------------ live events
@@ -398,5 +404,5 @@ ${mode === "hybrid" ? `  weights θ        ${n(`LLM ${s.weights.llm} · algo ${s
   });
   await load();
   const iv = setInterval(drawBalance, 30000);
-  return () => { off(); clearInterval(clock); clearInterval(iv); [eqChart, scrChart, anChart].forEach((c) => c && c.remove()); };
+  return () => { off(); clearInterval(clock); clearInterval(iv); window.removeEventListener("navtark:changed", onChanged); [eqChart, scrChart, anChart].forEach((c) => c && c.remove()); };
 }

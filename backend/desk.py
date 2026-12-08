@@ -166,7 +166,11 @@ class Desk:
                     continue
                 params = (s.last_backtest or {}).get("tuned_params", {}).get(f"{market_id}|{tf}")
                 tgt = await asyncio.to_thread(s.target, df, params)
-                qres.append({"id": s.id, "name": s.name, "target": float(tgt.iloc[-1])})
+                row = {"id": s.id, "name": s.name, "target": float(tgt.iloc[-1])}
+                if s.source != "default":          # the trader's own strategy: keep their words with the signal
+                    row.update(yours=True, words=(s.user_text or s.description or "")[:300],
+                               rules={k: getattr(s, k) for k in ("long_entry", "long_exit", "short_entry", "short_exit") if getattr(s, k)})
+                qres.append(row)
             quant = agents.quant_view(qres)
             self.state("QUANT", "done", f"{quant.score:+.2f}", quant.say[:80])
 
@@ -189,7 +193,8 @@ class Desk:
 
             # ---- COS
             self.state("COS", "working", "", "deciding")
-            call = await agents.cos_decide(m, analysts, quant, debate, self.settings["weights"], position, self.name)
+            call = await agents.cos_decide(m, analysts, quant, debate, self.settings["weights"], position, self.name,
+                                           trader=[r for r in qres if r.get("yours")])
             self.state("COS", "done", call["action"].upper(), call["say"][:80])
             await self.say("COS", call["say"], to="RISK", kind="decision")
 
