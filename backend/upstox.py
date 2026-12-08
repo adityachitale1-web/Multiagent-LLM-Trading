@@ -179,6 +179,9 @@ class _RateLimiter:
 
 # ---------------------------------------------------------------------------- client
 class Upstox:
+    name = "upstox"
+    label = "Upstox"
+
     def __init__(self, http: Callable[..., Any] | None = None) -> None:
         self.api_key = config.UPSTOX_API_KEY
         self.api_secret = config.UPSTOX_API_SECRET

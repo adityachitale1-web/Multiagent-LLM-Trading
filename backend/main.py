@@ -20,6 +20,7 @@ from .fundamentals import get_fundamentals
 from .markets import ASSET_CLASSES, MARKETS, get
 from .news import NEWS
 from .store import STRATEGIES
+from .kite import KITE, KiteError
 from .upstox import UPSTOX, UpstoxError
 from .strategies import READY_TEMPLATES, Strategy, new_rule_strategy
 
@@ -93,8 +94,45 @@ def status():
     return {"data_source": config.DATA_SOURCE, "agent_brain": llm.AGENT_LLM.label, "cos_brain": llm.COS_LLM.label,
             "agent_error": llm.AGENT_LLM.last_error, "cos_error": llm.COS_LLM.last_error,
             "base_currency": config.BASE_CURRENCY, "paper_only": True,
-            "live": FEED.live(), "upstox": UPSTOX.status(), "data_errors": dict(list(FEED.errors.items())[:10]),
+            "live": FEED.live(), "provider": FEED.source_label(), "kite": KITE.status(), "upstox": UPSTOX.status(), "data_errors": dict(list(FEED.errors.items())[:10]),
             "chat": {"claude": chat.available(), "model": config.ANTHROPIC_MODEL}, "tracing": tracing.status()}
+
+
+# ------------------------------------------------------------------ Kite login (data only)
+@app.get("/api/kite/login")
+def kite_login():
+    try:
+        return RedirectResponse(KITE.login_url())
+    except KiteError as e:
+        return HTMLResponse(f"<p>{html.escape(str(e))}</p><p><a href='/'>Back to the app</a></p>", status_code=400)
+
+
+@app.get("/kite/callback")          # the redirect URL registered in the Kite developer console
+@app.get("/api/kite/callback")
+async def kite_callback(request_token: str = "", status: str = "", state: str = ""):
+    error = ""
+    if status and status != "success":
+        error = f"Kite reported '{status}'"
+    elif not request_token:
+        error = "no request token came back"
+    elif not KITE.check_state(state):
+        error = "the login did not start from this app; click Connect Kite again"
+    if error:
+        return HTMLResponse(f"<p>Kite login was cancelled or failed: {html.escape(error)}.</p><p><a href='/'>Back</a></p>", 400)
+    try:
+        await asyncio.to_thread(KITE.exchange_token, request_token)
+    except Exception as e:
+        return HTMLResponse(f"<p>Could not finish the Kite login: {html.escape(str(e))}</p><p><a href='/'>Back</a></p>", 400)
+    FEED.clear_cache()
+    asyncio.get_running_loop().run_in_executor(None, FEED.start_stream)
+    return RedirectResponse("/#trade")
+
+
+@app.post("/api/kite/logout")
+def kite_logout():
+    KITE.logout()
+    FEED.clear_cache()
+    return status()
 
 
 # ------------------------------------------------------------------ Upstox login (data only)

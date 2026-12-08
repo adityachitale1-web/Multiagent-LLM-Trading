@@ -31,18 +31,26 @@ async function refreshHeader() {
   } catch (e) { console.warn(e); }
 }
 
-// Data chip: live Upstox prices, or demo data with a way to connect.
+// Data chip: live prices from Kite or Upstox, or demo data with a way to connect.
+const PROVIDERS = { kite: "Kite", upstox: "Upstox" };
 function drawDataChip(s) {
-  const chip = $("#chip-data"), up = s.upstox || {};
-  const live = s.live;
+  const chip = $("#chip-data"), live = s.live;
+  const cur = s[s.provider] || {};                                   // the provider prices come from now
+  // when not live: the one to log in to (Kite first, then Upstox)
+  const next = ["kite", "upstox"].find((k) => s[k] && s[k].configured && (s.data_source === "auto" || s.data_source === k));
+  const onDemo = Object.keys(s.data_errors || {}).length;
   chip.classList.toggle("demo", !live);
-  chip.style.cursor = live ? "default" : "pointer";
+  chip.style.cursor = live || !next ? "default" : "pointer";
   chip.querySelector("span:last-child").textContent = live
-    ? `LIVE · Upstox ${up.streaming ? "stream" : "polling"}`
-    : s.preview ? "DEMO DATA · preview" : s.data_source === "demo" ? "DEMO DATA" : up.configured ? "DEMO DATA · Connect Upstox" : "DEMO DATA · add Upstox keys";
-  chip.title = s.preview ? "Recorded demo prices. The app on your computer uses live Upstox data." : live ? `Logged in to Upstox until ${new Date(up.expires_at * 1000).toLocaleString()}` + (up.last_error ? `\nLast error: ${up.last_error}` : "")
-    : up.configured ? "Click to log in to Upstox (needed once a day)" : "Put UPSTOX_API_KEY and UPSTOX_API_SECRET in .env, restart, then click here";
-  chip.onclick = () => { if (!live && up.configured && s.data_source !== "demo") location.href = "/api/upstox/login"; };
+    ? `LIVE · ${PROVIDERS[s.provider] || s.provider} ${cur.streaming ? "stream" : "polling"}` + (onDemo ? ` · ${onDemo} on demo` : "")
+    : s.preview ? "DEMO DATA · preview" : s.data_source === "demo" ? "DEMO DATA" : next ? `DEMO DATA · Connect ${PROVIDERS[next]}` : "DEMO DATA · add Kite keys";
+  const err = (x) => (x && x.last_error ? `\nLast error: ${x.last_error}` : "");
+  chip.title = s.preview ? "Recorded demo prices. The app on your computer uses live Kite or Upstox data."
+    : live ? `Logged in to ${PROVIDERS[s.provider]} until ${new Date(cur.expires_at * 1000).toLocaleString()}` + err(cur)
+      + (onDemo ? `\nNo live data for: ${Object.keys(s.data_errors).join(", ")}` : "")
+    : next ? `Click to log in to ${PROVIDERS[next]} (needed once a day)` + err(s[next])
+    : "Run python connect_kite.py (or put KITE_API_KEY and KITE_API_SECRET in .env), restart, then click here";
+  chip.onclick = () => { if (!live && next && s.data_source !== "demo") location.href = `/api/${next}/login`; };
 }
 
 (async function init() {

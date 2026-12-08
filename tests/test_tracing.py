@@ -133,6 +133,13 @@ def test_the_only_key_in_the_repo_is_the_shared_one():
     if tracked:                                                    # in a git checkout: key-shaped text only in .env.shared
         hits = subprocess.run(["git", "grep", "-l", "-E", "lsv2_(pt|sk)_[0-9a-f]{20,}"], cwd=ROOT, capture_output=True, text=True).stdout
         assert set(hits.split()) <= {".env.shared"}
+    shared = ROOT / ".env.shared"
+    if shared.exists() and tracked:                                # shared secrets appear in no other tracked file
+        for line in shared.read_text().splitlines():
+            name, _, value = line.partition("=")
+            if name in ("KITE_API_SECRET", "KITE_API_KEY", "LANGSMITH_API_KEY") and value:
+                found = subprocess.run(["git", "grep", "-l", "-F", value], cwd=ROOT, capture_output=True, text=True).stdout
+                assert set(found.split()) <= {".env.shared"}, name
 
 
 def _settings(tmp_path, extra_env):

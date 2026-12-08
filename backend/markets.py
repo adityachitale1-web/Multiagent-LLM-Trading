@@ -1,7 +1,7 @@
 """Instrument catalogue: NSE equities and indices, MCX commodity futures and NSE currency futures.
 
-Every market is listed on an Indian exchange and priced through Upstox. `upstox` says how to find
-the instrument: EQ:<NSE symbol>, INDEX:<NSE index name>, or FUT:<segment>:<underlying> for the
+Every market is listed on an Indian exchange and priced through Kite or Upstox. `upstox` is the
+lookup spec both data providers read to find the instrument: EQ:<NSE symbol>, INDEX:<NSE index name>, or FUT:<segment>:<underlying> for the
 nearest futures contract (rolled two days before expiry).
 """
 from __future__ import annotations
@@ -15,7 +15,7 @@ class Market:
     id: str            # app id, e.g. "RELIANCE"
     name: str
     asset_class: str   # equities | commodities | forex
-    upstox: str        # how to find it on Upstox (see module docstring)
+    upstox: str        # lookup spec for Kite and Upstox (see module docstring)
     currency: str      # quote currency (INR, USD or JPY)
     sector: str
     max_leverage: float

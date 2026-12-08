@@ -1,9 +1,11 @@
 """Market data feed.
 
-Live prices and candles come from Upstox (NSE, MCX and NSE currency futures; see upstox.py).
-Until you log in to Upstox, or with DATA_SOURCE=demo, a synthetic feed with realistic volatility
-and trend regimes is used instead so the app always runs. Every response says which
-source it came from, so the UI can label demo data clearly.
+Live prices and candles come from a broker's data API: Zerodha Kite (kite.py) or Upstox (upstox.py),
+both covering NSE, MCX and NSE currency futures. With DATA_SOURCE=auto the feed uses Kite when you are
+logged in to it, otherwise Upstox when you are logged in to that. Until you log in to one, or with
+DATA_SOURCE=demo, a synthetic feed with realistic volatility and trend regimes is used instead so the
+app always runs. Every response says which source it came from ("kite", "upstox" or "demo"), so the
+UI can label demo data clearly.
 """
 from __future__ import annotations
 
@@ -18,6 +20,7 @@ import pandas as pd
 
 from . import config
 from .markets import MARKETS, Market, get
+from .kite import KITE, KiteAuthError
 from .upstox import UPSTOX, AuthError
 
 log = logging.getLogger(__name__)
@@ -97,20 +100,31 @@ class _DemoSeries:
 
 
 class Feed:
-    def __init__(self, upstox=UPSTOX) -> None:
+    def __init__(self, upstox=UPSTOX, kite=KITE) -> None:
         self._lock = threading.Lock()
         self._cache: dict[tuple[str, str], tuple[float, pd.DataFrame, str]] = {}
         self._demo: dict[tuple[str, str], _DemoSeries] = {}
-        self.up = upstox
-        self.errors: dict[str, str] = {}      # market id -> last Upstox error
+        self.providers = [p for p in (kite, upstox) if p is not None]      # in order of preference
+        self.errors: dict[str, str] = {}      # market id -> last data error
 
     # -------------------------------------------------------------- public
+    @property
+    def up(self):
+        """The live data provider in use right now (Kite or Upstox), or None on demo data."""
+        if config.DATA_SOURCE == "demo":
+            return None
+        for p in self.providers:
+            if config.DATA_SOURCE in ("auto", p.name) and p.connected:
+                return p
+        return None
+
     def live(self) -> bool:
-        """True when prices come from Upstox."""
-        return config.DATA_SOURCE != "demo" and self.up.connected
+        """True when prices come from a broker's data API."""
+        return self.up is not None
 
     def source_label(self) -> str:
-        return "upstox" if self.live() else "demo"
+        p = self.up
+        return p.name if p else "demo"
 
     def candles(self, market_id: str, tf: str = "1h") -> tuple[pd.DataFrame, str]:
         """Return (bars, source). Bars have columns time (unix s, UTC), open, high, low, close, volume."""
@@ -120,15 +134,16 @@ class Feed:
         key = (m.id, tf)
         with self._lock:
             hit = self._cache.get(key)
-            if hit and time.time() - hit[0] < _TTL[tf] and (hit[2] == "upstox") == self.live():
+            if hit and time.time() - hit[0] < _TTL[tf] and hit[2] == self.source_label():
                 return self._with_last_price(m, hit[1], hit[2]), hit[2]
         df, src = None, "demo"
-        if self.live():
-            df = self._upstox(m, tf)
+        p = self.up
+        if p is not None:
+            df = self._live_bars(p, m, tf)
             if df is not None:
-                src = "upstox"
-            elif config.DATA_SOURCE == "upstox":
-                raise RuntimeError(f"Upstox data unavailable for {m.id}: {self.errors.get(m.id)}")
+                src = p.name
+            elif config.DATA_SOURCE == p.name:
+                raise RuntimeError(f"{p.label} data unavailable for {m.id}: {self.errors.get(m.id)}")
         if df is None:
             df = self._demo_bars(m, tf)
         with self._lock:
@@ -141,7 +156,7 @@ class Feed:
         d1, _ = self.candles(market_id, "1d")
         last = float(df["close"].iloc[-1])
         prev_close = float(d1["close"].iloc[-2]) if len(d1) > 1 else float(df["open"].iloc[0])
-        if src == "upstox":
+        if src != "demo":
             lp = self._last_price(m)
             if lp and lp.get("cp"):
                 prev_close = float(lp["cp"])
@@ -166,51 +181,56 @@ class Feed:
         self.errors.clear()
 
     def start_stream(self) -> None:
-        """Start Upstox's WebSocket stream for every market we can resolve (no-op without the SDK)."""
-        if not self.live():
+        """Start the provider's WebSocket stream for every market we can resolve (no-op without websocket-client)."""
+        p = self.up
+        if p is None:
             return
-        keys = self._all_keys()
+        keys = self._all_keys(p)
         if keys:
-            self.up.start_stream(keys)
+            p.start_stream(keys)
 
     # -------------------------------------------------------------- sources
-    def _upstox(self, m: Market, tf: str) -> pd.DataFrame | None:
+    def _live_bars(self, p, m: Market, tf: str) -> pd.DataFrame | None:
+        # m.upstox is the market's lookup spec (EQ:..., INDEX:..., FUT:...); both providers read it
         try:
-            df = self.up.candles(self.up.resolve(m.upstox), tf)
+            df = p.candles(p.resolve(m.upstox), tf)
             if len(df) < 2:
                 raise RuntimeError("no candles returned")
             self.errors.pop(m.id, None)
             return df
-        except AuthError as e:
-            self.up.last_error = str(e)
+        except (AuthError, KiteAuthError) as e:
+            p.last_error = str(e)
             self.errors[m.id] = str(e)
-        except Exception as e:  # network, unknown instrument, rate limit...
-            log.warning("Upstox failed for %s %s: %s", m.id, tf, e)
+        except Exception as e:  # network, unknown instrument, rate limit, plan without data...
+            log.warning("%s failed for %s %s: %s", p.label, m.id, tf, e)
             self.errors[m.id] = str(e)
-            self.up.last_error = f"{m.id}: {e}"
+            p.last_error = f"{m.id}: {e}"
         return None
 
-    def _all_keys(self) -> list[str]:
+    def _all_keys(self, p) -> list[str]:
         keys = []
         for x in MARKETS:
             try:
-                keys.append(self.up.resolve(x.upstox))
+                keys.append(p.resolve(x.upstox))
             except Exception as e:
                 self.errors[x.id] = str(e)
         return keys
 
     def _last_price(self, m: Market) -> dict | None:
-        """One batched LTP call covers every market (or the WebSocket stream, when it runs)."""
+        """One batched quote call covers every market (or the WebSocket stream, when it runs)."""
+        p = self.up
+        if p is None:
+            return None
         try:
-            key = self.up.resolve(m.upstox)
-            return self.up.ltp(list(dict.fromkeys([key, *self._all_keys()]))).get(key)
+            key = p.resolve(m.upstox)
+            return p.ltp(list(dict.fromkeys([key, *self._all_keys(p)]))).get(key)
         except Exception as e:
             self.errors[m.id] = str(e)
             return None
 
     def _with_last_price(self, m: Market, df: pd.DataFrame, src: str) -> pd.DataFrame:
         """Fold the latest traded price into the forming bar, so prices move between candle refreshes."""
-        if src != "upstox" or df.empty:
+        if src == "demo" or df.empty:
             return df
         lp = self._last_price(m)
         if not lp:

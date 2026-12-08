@@ -378,7 +378,7 @@ const tick0 = () => sleep(20);     // let the page paint between heavy steps
 // ------------------------------------------------------------------ routes
 const routes = [
   ["GET", /^\/api\/markets$/, () => D.markets],
-  ["GET", /^\/api\/status$/, () => ({ ...D.status, data_source: "demo", preview: true, live: false, upstox: { configured: false, connected: false } })],
+  ["GET", /^\/api\/status$/, () => ({ ...D.status, data_source: "demo", preview: true, live: false, provider: "demo", kite: { configured: false, connected: false }, upstox: { configured: false, connected: false } })],
   ["GET", /^\/api\/quotes$/, () => Object.values(Q).map((q) => ({ ...q }))],
   ["GET", /^\/api\/quote\/(\w+)$/, (m) => ({ ...(Q[m[1]] || fail("Unknown market")) })],
   ["GET", /^\/api\/candles\/(\w+)$/, (m, b, qs) => {

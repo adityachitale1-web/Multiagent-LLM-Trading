@@ -66,7 +66,7 @@ export async function renderStrategies(view) {
       const r = await api(`/api/strategies/${s.id}/backtest`, { method: "POST", body: { market: $("#btm").value, tf: $("#bttf").value, tune: $("#bttune").checked, walk_forward: $("#btwf").checked } });
       const m = r.full.metrics, bh = r.buy_and_hold;
       const card = (k, v, fmt = num) => `<div class="metric"><small>${k}</small><b class="${cls(v)}">${fmt(v)}</b></div>`;
-      let html = `<div class="muted" style="margin-bottom:8px">${r.market} · ${r.tf} · ${r.bars} bars · ${r.source === "upstox" ? "Upstox" : "demo data"} · round-trip cost ${num(r.round_trip_cost_bps, 1)} bps</div>
+      let html = `<div class="muted" style="margin-bottom:8px">${r.market} · ${r.tf} · ${r.bars} bars · ${({ kite: "Kite", upstox: "Upstox" }[r.source] || "demo data")} · round-trip cost ${num(r.round_trip_cost_bps, 1)} bps</div>
         <div class="metrics">${card("Total return", m.total_return_pct, (v) => pct(v, 1))}${card("Sharpe", m.sharpe)}${card("Max drawdown", m.max_drawdown_pct, (v) => pct(v, 1))}${card("Trades", m.trades, (v) => v)}
         ${card("CAGR", m.cagr_pct, (v) => pct(v, 1))}${card("Sortino", m.sortino)}${card("Win rate", m.win_rate_pct, (v) => pct(v, 0).replace("+", ""))}${card("Buy & hold Sharpe", bh.sharpe)}</div>
         <div id="btchart" style="margin-top:10px"></div>`;
