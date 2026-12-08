@@ -1,0 +1,9 @@
+"""Test setup: tests never read the shared LangSmith key and never send traces to the real service.
+
+This runs before any test imports the backend. Tests that exercise tracing start their own process
+with their own settings and a local stand-in server.
+"""
+import os
+
+os.environ["NAVTARK_SHARED_ENV"] = "0"        # do not load .env.shared (see backend/config.py)
+os.environ.setdefault("LANGSMITH_TRACING", "false")

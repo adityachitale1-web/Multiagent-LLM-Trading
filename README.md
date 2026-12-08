@@ -69,6 +69,38 @@ breakouts, Bollinger, MACD, stochastic, ADX, VWAP, stops and targets).
 5. A neutral synthesis plus a **minority report** goes to COS, which blends:
    `score = θ · (0.6·debate + 0.4·analysts) + (1 − θ) · algorithms`, conviction scaled by (1 − δ).
 
+### The desk is a LangGraph graph
+
+One decision on one market is a run of a [LangGraph](https://docs.langchain.com/oss/python/langgraph/graph-api)
+state graph (`backend/graph.py`). Each agent is a node and the desk's procedure is the edges:
+
+```mermaid
+graph TD
+  frame["frame · COS frames the new bar"] --> quant["quant · QUANT runs the strategies"] & fund["fund · FUND"] & tech["tech · TECH"] & news["news · NEWS"]
+  quant & fund & tech & news --> reports["reports · analysts speak in turn"]
+  reports --> openings["openings · BULL and BEAR, independently"]
+  openings --> debate_round["debate_round · cross-exam + commutator check"]
+  debate_round -. "δ above threshold" .-> debate_round
+  debate_round -. "δ small, or round cap" .-> synthesis["synthesis · minority report"]
+  synthesis --> cos["cos · COS blends and calls"]
+  cos --> risk["risk · RISK sizes or refuses"]
+  risk -. approved .-> exec["exec · EXEC fills in TWAP slices"]
+  risk -. "hold / no trade / veto" .-> record["record · decision saved"]
+  exec --> record
+```
+
+* QUANT and the three analysts run **in parallel** and are joined before anyone speaks.
+* The debate is a **loop** with a conditional edge: it repeats until the commutator check passes or the round cap is hit.
+* RISK **routes**: only an approved order reaches EXEC.
+* The Algorithmic desk is the same graph without the analysts and the debate (`frame → quant → reports → cos → risk → exec → record`).
+* LangGraph saves a **checkpoint after every step**. **Decision graph** on the AI Desk page shows the
+  route the latest decision took and the state at each step; `GET /api/desk/hybrid/graph` returns the same
+  with the Mermaid source.
+
+LangGraph only does the sequencing. The agents' reasoning (`agents.py`), the rules and backtester, RISK's
+limits and the paper broker are plain Python, and the model calls go straight to Claude or Ollama
+(`llm.py`), not through LangChain model wrappers.
+
 ## Default strategies (from the research)
 
 | Strategy | Evidence |
@@ -140,6 +172,60 @@ Cost note: one hybrid cycle makes roughly 10–15 model calls per market (3 anal
 rounds and both commutator branches, and COS). All answers are cached on disk
 (`data/llm_cache.json`), so re-runs are free. Start with 1h bars and a few markets.
 
+### The workflow on the LangChain site: LangSmith and LangGraph Studio
+
+[LangSmith](https://smith.langchain.com) is LangChain's site for watching LangGraph apps. The desk
+connects to it in two ways: traces of every decision, and LangGraph Studio.
+
+**1. The key**
+
+Nothing to set up: the repository carries a LangSmith key in `.env.shared`, committed on purpose by
+the repository owner, so tracing and Studio work straight after download. Settings are read in this
+order: the real environment, your own `.env` (git-ignored), then `.env.shared`.
+
+* Anyone who can read this repository can use that key. **Before the repository is made public or
+  shared more widely, delete the key in LangSmith (Settings > API Keys) and remove `.env.shared`.**
+  The old key stays in git history, which is why deleting it in LangSmith is the step that matters.
+* To switch tracing off on your machine, put `LANGSMITH_TRACING=false` in your `.env`.
+* To send traces to your own LangSmith account instead, run `python connect_langsmith.py`. It asks
+  for your key (typing is hidden), checks it with LangSmith, works out whether your account is in
+  the US or EU region, and writes the lines to your `.env`, which wins over `.env.shared`.
+* The tests and the preview build never read `.env.shared` and never send traces.
+
+**2. Traces: every decision, step by step**
+
+Start the app (`python run.py`) and press **Run now** on the AI Desk. In LangSmith open **Tracing**,
+project `navtark`. Every decision is one trace named like `Hybrid desk · GOLD 1h`, with a step for
+each node of the graph (frame, quant, fund, tech, news, reports, openings, debate_round, synthesis,
+cos, risk, exec, record), what went into the step, what it wrote, and how long it took. When the
+agents run on Claude or Ollama, each model call sits under the agent that made it, with its prompt
+and answer. Traces are tagged with the desk, market and timeframe (`desk:hybrid`, `market:GOLD`,
+`tf:1h`) so you can filter. **Decision graph** on the AI Desk shows whether tracing is on.
+
+**3. LangGraph Studio: the graph drawn and run on the LangChain site**
+
+```bash
+pip install -U "langgraph-cli[inmem]"          # once; needs Python 3.11 or newer
+langgraph dev --allow-blocking --no-reload
+```
+
+This serves the two desk graphs from your machine (`langgraph.json` lists them: `hybrid_desk` and
+`algo_desk`) and opens Studio in your browser at
+`https://smith.langchain.com/studio/?baseUrl=http://127.0.0.1:2024`. Studio draws the workflow,
+including the parallel analysts and the debate loop. Pick a graph, type an input such as
+`{"market": "GOLD"}` (`tf` and `trigger` are optional) and press Submit to watch a decision move
+through the nodes, with the state after every step. If port 2024 is busy the command prints the
+address it used instead. Safari blocks pages from talking to localhost; use Chrome, or add `--tunnel`.
+
+Studio runs are real desk cycles on paper money, but they keep their own paper accounts and settings
+in `data/studio`, so they do not disturb the app if it is running at the same time. They use demo
+prices unless `UPSTOX_ACCESS_TOKEN` is set in `.env`.
+
+What leaves your machine: with tracing on, the market snapshot, the agents' views and the paper
+orders of each cycle go to LangSmith (to the account that owns the key). If LangSmith cannot be reached
+the desk keeps working and only the upload is skipped. The `langgraph` command sends anonymous usage
+statistics to LangChain; set `LANGGRAPH_CLI_NO_ANALYTICS=1` to turn that off.
+
 ### Tests
 
 ```bash
@@ -149,7 +235,8 @@ DATA_SOURCE=demo python -m pytest -q
 These cover look-ahead (every strategy is recomputed on data cut at random bars and must give the
 same signal), rule-language safety, NSE costs, next-bar-open fills, an offline desk cycle, the
 LLM code path with a stub model, the Ask Claude endpoint, a trader's own strategy reaching QUANT and
-COS, several manual positions per market, and (with Node installed) that the preview's JavaScript
+COS, several manual positions per market, the LangGraph graph (shape, parallel step, debate loop,
+RISK routing, checkpoints), LangSmith tracing and the connect script against a local stand-in server, the Studio graphs, and (with Node installed) that the preview's JavaScript
 engine gives the same signals and backtests as the Python backend.
 
 ## Design notes and limits
@@ -173,8 +260,10 @@ engine gives the same signals and backtests as the Python backend.
 
 ```
 backend/   FastAPI app: feed, news, fundamentals, indicators, rules, strategies, backtest, tuner,
-           costs, risk, broker (paper), llm, agents, desk (orchestration), strategy_ai, main
-           chat (Ask Claude relay), upstox
+           costs, risk, broker (paper), llm, agents, graph (the decision cycle as a LangGraph
+           state graph), desk (runs the graph per market, streams speech to the UI), strategy_ai, main
+           chat (Ask Claude relay), upstox, tracing (LangSmith tracing), studio (graphs for
+           LangGraph Studio, listed in langgraph.json)
 frontend/  index.html + vanilla JS modules (trade, desk, strategies, results, chat) and CSS
 preview/   the page that runs inside Claude with no server: build.py assembles it from the same
            frontend; demo.js answers the API in the browser from recorded demo data; engine.js and

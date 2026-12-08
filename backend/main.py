@@ -11,7 +11,7 @@ from fastapi.responses import FileResponse, HTMLResponse, RedirectResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
-from . import backtest, chat, config, llm, strategy_ai, tuner
+from . import backtest, chat, config, llm, strategy_ai, tracing, tuner
 from .broker import ACCOUNTS, BROKER, BrokerError
 from .costs import round_trip_bps
 from .desk import BUS, DEFAULT_SETTINGS, DESKS, runner
@@ -94,7 +94,7 @@ def status():
             "agent_error": llm.AGENT_LLM.last_error, "cos_error": llm.COS_LLM.last_error,
             "base_currency": config.BASE_CURRENCY, "paper_only": True,
             "live": FEED.live(), "upstox": UPSTOX.status(), "data_errors": dict(list(FEED.errors.items())[:10]),
-            "chat": {"claude": chat.available(), "model": config.ANTHROPIC_MODEL}}
+            "chat": {"claude": chat.available(), "model": config.ANTHROPIC_MODEL}, "tracing": tracing.status()}
 
 
 # ------------------------------------------------------------------ Upstox login (data only)
@@ -235,6 +235,13 @@ def reset(name: str):
 def desk(name: str):
     d = DESKS.get(name) or _err(KeyError(name), 404)
     return d.public()
+
+
+@app.get("/api/desk/{name}/graph")
+async def desk_graph(name: str):
+    """The desk's LangGraph graph (Mermaid text) and the checkpoints of its latest cycle."""
+    d = DESKS.get(name) or _err(KeyError(name), 404)
+    return await d.flow()
 
 
 @app.post("/api/desk/{name}/settings")

@@ -4,4 +4,6 @@ pandas>=2.0
 numpy>=1.26
 websocket-client>=1.6   # Upstox live price stream (without it the app polls)
 anthropic>=1.0
+langgraph>=1.2             # the desk's decision cycle is a LangGraph state graph
+langsmith                  # optional tracing of the graph (installed with langgraph; off unless set in .env)
 pytest>=8.0

@@ -14,6 +14,8 @@ import sys
 import tempfile
 
 os.environ["DATA_SOURCE"] = "demo"
+os.environ["NAVTARK_SHARED_ENV"] = "0"          # recording the preview never sends traces
+os.environ["LANGSMITH_TRACING"] = "false"
 os.environ["AGENT_PROVIDER"] = os.environ["COS_PROVIDER"] = "offline"
 os.environ["NAVTARK_DATA_DIR"] = tempfile.mkdtemp()
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
@@ -72,6 +74,9 @@ def main(out_path):
         out["news"][m.id] = NEWS.headlines(m.id, 15)[0]
         out["fund"][m.id] = get_fundamentals(m.id)
     out["desks"] = asyncio.run(record_desks())
+    from backend import graph as desk_graph
+    out["graph"] = {name: {"engine": "LangGraph", "mermaid": desk_graph.mermaid(DESKS[name].graph),
+                           "nodes": [n for n in DESKS[name].graph.get_graph().nodes if not n.startswith("__")]} for name in ("hybrid", "algo")}
     out["strategies"] = {"strategies": [s.to_dict() for s in STRATEGIES.all()], "templates": READY_TEMPLATES,
                          "functions": strategy_ai.rules.FUNCTION_NAMES, "guide": strategy_ai.GUIDE}
     json.dump(out, open(out_path, "w"), default=float, separators=(",", ":"))

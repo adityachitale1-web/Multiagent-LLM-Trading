@@ -34,6 +34,17 @@ def _save_cache() -> None:
         _CACHE_FILE.write_text(json.dumps(_cache))
 
 
+try:  # LangSmith shows each model call under the agent that made it (only when tracing is on, see tracing.py)
+    from langsmith import traceable
+except Exception:  # pragma: no cover - langsmith comes with langgraph
+    def traceable(*_a, **_k):
+        return lambda fn: fn
+
+
+def _trace_inputs(inputs: dict) -> dict:
+    return {"system": inputs.get("system"), "prompt": inputs.get("prompt")}
+
+
 class LLM:
     def __init__(self, provider: str):
         self.provider = provider
@@ -61,6 +72,11 @@ class LLM:
         if not self.enabled:
             return None
         model = config.ANTHROPIC_MODEL if self.provider == "anthropic" else config.OLLAMA_MODEL
+        return await self._json(system, prompt, schema, max_tokens, model, langsmith_extra={
+            "name": self.label, "metadata": {"ls_provider": self.provider, "ls_model_name": model}})
+
+    @traceable(run_type="llm", name="Agent model call", process_inputs=_trace_inputs)
+    async def _json(self, system: str, prompt: str, schema: dict, max_tokens: int, model: str) -> dict | None:
         key = hashlib.sha256(json.dumps([self.provider, model, PROMPT_VERSION, system, prompt]).encode()).hexdigest()
         if key in _cache:
             return _cache[key]
