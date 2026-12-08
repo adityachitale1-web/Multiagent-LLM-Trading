@@ -16,7 +16,7 @@ ROOT = Path(__file__).resolve().parent.parent
 BANNER = ('<div style="background:#2a210a;color:#ffd479;border-bottom:1px solid #6a5418;padding:6px 16px;font-size:12px">'
           "Preview inside Claude: prices are the app's recorded demo feed and the desk agents are its offline rule-based "
           "brains. Trading, the desks, your own strategies, backtests and Ask Claude all work here with paper money. "
-          "The app on your computer uses live Upstox prices.</div>")
+          "The app on your computer uses live Kite or Upstox prices.</div>")
 CHARTS = '<script src="https://unpkg.com/lightweight-charts@4.2.0/dist/lightweight-charts.standalone.production.js"></script>'
 
 
@@ -43,7 +43,7 @@ def main():
                         "LLM trading desk preview: paper trading for NSE stocks, MCX commodities and currency futures, with COS and "
                         "agent debate, hybrid and algorithmic desks, strategy builder and backtests\" />")
     html = html.replace('<main id="view"></main>', BANNER + '\n  <main id="view"></main>')
-    html = html.replace("Prices: Upstox (NSE, MCX, NSE currency) · News: Google News RSS", "Preview: recorded demo prices and headlines")
+    html = html.replace("Prices: Kite or Upstox (NSE, MCX, NSE currency) · News: Google News RSS", "Preview: recorded demo prices and headlines")
     (out / "index.html").write_text(html)
     files = sorted(str(p.relative_to(out)) for p in out.rglob("*") if p.is_file())
     print("built", out, files)

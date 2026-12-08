@@ -102,7 +102,7 @@ export async function renderTrade(view, arg) {
     const d = await api(`/api/candles/${sel}?tf=${tf}&limit=700`);
     bars = d.candles.map((c) => ({ time: c.time, open: c.open, high: c.high, low: c.low, close: c.close }));
     candles.setData(bars);
-    $("#srcchip").textContent = d.source === "upstox" ? "Upstox live" : "Demo data";
+    $("#srcchip").textContent = { kite: "Kite live", upstox: "Upstox live" }[d.source] || "Demo data";
     const sma = (n) => bars.map((b, i) => i < n - 1 ? null : { time: b.time, value: bars.slice(i - n + 1, i + 1).reduce((s, x) => s + x.close, 0) / n }).filter(Boolean);
     const show = $("#ov-sma").checked;
     sma20.setData(show ? sma(20) : []); sma50.setData(show ? sma(50) : []);
@@ -222,7 +222,7 @@ export async function renderTrade(view, arg) {
       <div class="range"><i style="left:${hi > lo ? ((last - lo) / (hi - lo)) * 100 : 50}%"></i></div>
       <div style="margin-top:10px">${fpairs.map(([k, v]) => `<div class="kv">${k}<b>${v}</b></div>`).join("")}
       <div class="kv">Asset class<b>${m.asset_class}</b></div><div class="kv">Sector<b>${esc(m.sector)}</b></div>
-      <div class="kv">Data<b>${esc(f.source === "upstox" ? "Upstox" : f.source)}</b></div></div>`;
+      <div class="kv">Data<b>${esc({ kite: "Kite", upstox: "Upstox" }[f.source] || f.source)}</b></div></div>`;
   }
 
   async function select(id) {
