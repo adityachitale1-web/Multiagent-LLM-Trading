@@ -32,9 +32,19 @@ _shared = os.getenv("NAVTARK_SHARED_ENV", "")
 if _shared != "0":
     _load_env_file(Path(_shared) if _shared else ROOT / ".env.shared")
 
-# Market data: "auto" uses Upstox when you are logged in and the demo feed otherwise;
-# "upstox" uses Upstox only (no demo fallback); "demo" forces the synthetic feed (offline development).
+# Market data: "auto" uses Kite when you are logged in to it, else Upstox when logged in, else the
+# demo feed; "kite" or "upstox" uses that one only (no demo fallback); "demo" forces the synthetic
+# feed (offline development).
 DATA_SOURCE = os.getenv("DATA_SOURCE", "auto").lower()
+
+# Zerodha Kite Connect (data APIs only; needs the paid Connect plan). Create an app at
+# https://developers.kite.trade with the redirect URL below, then put its key and secret in .env
+# (python connect_kite.py does that). Tokens expire at 6 AM; log in from the app once a day.
+KITE_API_KEY = os.getenv("KITE_API_KEY", "")
+KITE_API_SECRET = os.getenv("KITE_API_SECRET", "")
+KITE_REDIRECT_URI = os.getenv("KITE_REDIRECT_URI", "http://127.0.0.1:8000/kite/callback")   # set in the Kite console
+KITE_ACCESS_TOKEN = os.getenv("KITE_ACCESS_TOKEN", "")       # optional: paste a token instead of logging in
+KITE_STREAM = os.getenv("KITE_STREAM", "1") == "1"           # WebSocket ticks (needs websocket-client)
 
 # Upstox data APIs (free). Create an app at https://account.upstox.com/developer/apps with the
 # redirect URL below, then put its key and secret in .env. Tokens expire daily; log in from the app.

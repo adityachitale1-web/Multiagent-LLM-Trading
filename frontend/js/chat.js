@@ -34,7 +34,7 @@ function strategyBody(i) {
 
 async function backtest(id, market, tf, tune) {
   const r = await api(`/api/strategies/${id}/backtest`, { method: "POST", body: { market, tf, tune: !!tune, walk_forward: false } });
-  const out = { market: r.market, timeframe: r.tf, bars: r.bars, data: r.source === "upstox" ? "Upstox" : "demo data", after_costs: true,
+  const out = { market: r.market, timeframe: r.tf, bars: r.bars, data: ({ kite: "Kite", upstox: "Upstox" }[r.source] || "demo data"), after_costs: true,
     strategy: pick(r.full.metrics, METRICS), buy_and_hold: pick(r.buy_and_hold, METRICS) };
   if (r.tuning) out.tuning = { chosen_settings: r.tuning.best_params, original_settings: r.tuning.original_params,
     untouched_test_window: { tuned: pick(r.tuning.test, METRICS), original: pick(r.tuning.test_with_original_params, METRICS), buy_and_hold: pick(r.tuning.test_buy_and_hold, METRICS) },

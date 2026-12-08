@@ -2,7 +2,7 @@
 
 Group 7 project for **AI in Finance**. **Navtark** (*nav*: nine, and new; *tark*: reasoned argument)
 is a web app in which a team of AI agents analyses
-NSE equities, MCX commodities and NSE currency futures on live Upstox prices, debates the evidence, and either gives the
+NSE equities, MCX commodities and NSE currency futures on live Zerodha Kite (or Upstox) prices, debates the evidence, and either gives the
 user a signal or trades a **paper** account by itself. No real money is involved anywhere.
 
 ![AI desk](docs/screenshots/desk.png)
@@ -124,10 +124,42 @@ pip install -r requirements.txt
 python run.py
 ```
 
-Open **http://localhost:8000**. Until you connect Upstox (below) the app runs on a clearly labelled
+Open **http://localhost:8000**. Until you connect Kite or Upstox (below) the app runs on a clearly labelled
 demo feed, with the **offline** agents (transparent rule-based reasoning, free, no key).
 
-### Live prices from Upstox (free)
+### Live prices from Zerodha Kite
+
+The app uses only Kite Connect's *data* APIs (no order APIs), so it needs no static IP whitelist and
+can never place a real order. Market data needs the paid **Connect** plan on the Kite developer
+console (about ₹500 a month per app); the free Personal plan has no quotes, stream or candles.
+
+1. Create an app at [developers.kite.trade](https://developers.kite.trade) and set its **redirect
+   URL** to `http://127.0.0.1:8000/kite/callback` exactly.
+2. The key and secret of the repository owner's Kite app are already in `.env.shared` (committed by
+   the owner's choice, see the LangSmith section below for what that means), so there is nothing to
+   enter. To use a different Kite app, run `python connect_kite.py`: it asks for that app's API key
+   and API secret (typing is hidden) and saves them to your own `.env`, which wins over `.env.shared`.
+3. Run `python run.py`, open **http://127.0.0.1:8000** (use this address, not `localhost`, so the
+   login comes back to the same place) and click the **DEMO DATA · Connect Kite** chip at the top.
+   Log in on Zerodha's page; you come back to the app and the chip turns to **LIVE · Kite**.
+
+Kite logins expire at 6 AM every day, so click the chip once each morning. The day's token is stored
+only in `data/kite_token.json` on your machine.
+
+What comes from Kite: historical and intraday candles (5m, 15m, 1h, 1d), previous closes, and live
+prices over Kite's WebSocket stream (with `websocket-client` installed, as in `requirements.txt`;
+otherwise the app polls the quote API every couple of seconds). Instruments are found in Kite's daily
+instrument list: NSE stocks and the NIFTY 50 and NIFTY Bank indices, the nearest MCX futures for
+commodities and the nearest NSE currency futures for forex, rolled two days before expiry. Day bars
+for commodity futures use Kite's continuous series. If a market has no live data (for example the
+exchange is not enabled on your Zerodha account, or the app is on the free plan), that market stays
+on demo data and the chip says how many are affected; hover it for the reason.
+
+With `DATA_SOURCE=auto` (the default) the app uses Kite when you are logged in to it, otherwise
+Upstox when you are logged in to that, otherwise demo data. `DATA_SOURCE=kite` or `upstox` forces
+one of them with no demo fallback.
+
+### Live prices from Upstox (free, the alternative)
 
 The app uses only Upstox's *data* APIs (no order APIs), so it needs no static IP and can never place
 a real order.
@@ -186,6 +218,9 @@ order: the real environment, your own `.env` (git-ignored), then `.env.shared`.
 * Anyone who can read this repository can use that key. **Before the repository is made public or
   shared more widely, delete the key in LangSmith (Settings > API Keys) and remove `.env.shared`.**
   The old key stays in git history, which is why deleting it in LangSmith is the step that matters.
+* `.env.shared` also holds the API key and secret of the owner's Kite app. Those alone give no access
+  (a Zerodha login with password and 2FA is still needed each day), but before sharing the repository
+  more widely, regenerate the app's secret at developers.kite.trade as well.
 * To switch tracing off on your machine, put `LANGSMITH_TRACING=false` in your `.env`.
 * To send traces to your own LangSmith account instead, run `python connect_langsmith.py`. It asks
   for your key (typing is hidden), checks it with LangSmith, works out whether your account is in
@@ -236,7 +271,7 @@ These cover look-ahead (every strategy is recomputed on data cut at random bars 
 same signal), rule-language safety, NSE costs, next-bar-open fills, an offline desk cycle, the
 LLM code path with a stub model, the Ask Claude endpoint, a trader's own strategy reaching QUANT and
 COS, several manual positions per market, the LangGraph graph (shape, parallel step, debate loop,
-RISK routing, checkpoints), LangSmith tracing and the connect script against a local stand-in server, the Studio graphs, and (with Node installed) that the preview's JavaScript
+RISK routing, checkpoints), the Kite and Upstox data layers against stubbed responses, LangSmith tracing and the connect script against a local stand-in server, the Studio graphs, and (with Node installed) that the preview's JavaScript
 engine gives the same signals and backtests as the Python backend.
 
 ## Design notes and limits
@@ -246,7 +281,7 @@ engine gives the same signals and backtests as the Python backend.
 * **Costs**: STT (0.1% each side delivery; 0.025% on intraday sells), stamp duty, exchange and SEBI
   fees, GST, discount brokerage and 1–3 bps slippage. MCX futures add commodities transaction tax
   (0.01% on sells); NSE currency futures have no transaction tax.
-* **Data**: every market is on an Indian exchange via Upstox and priced in rupees, except the three
+* **Data**: every market is on an Indian exchange via Kite or Upstox and priced in rupees, except the three
   cross-currency pairs (P&L converted at the live USD/INR and JPY/INR futures). Futures history covers
   the current contract only, so backtests on commodities and currencies are shorter than on stocks.
   Exchange holidays are not modelled yet.
@@ -262,7 +297,7 @@ engine gives the same signals and backtests as the Python backend.
 backend/   FastAPI app: feed, news, fundamentals, indicators, rules, strategies, backtest, tuner,
            costs, risk, broker (paper), llm, agents, graph (the decision cycle as a LangGraph
            state graph), desk (runs the graph per market, streams speech to the UI), strategy_ai, main
-           chat (Ask Claude relay), upstox, tracing (LangSmith tracing), studio (graphs for
+           chat (Ask Claude relay), kite and upstox (live data), tracing (LangSmith tracing), studio (graphs for
            LangGraph Studio, listed in langgraph.json)
 frontend/  index.html + vanilla JS modules (trade, desk, strategies, results, chat) and CSS
 preview/   the page that runs inside Claude with no server: build.py assembles it from the same
