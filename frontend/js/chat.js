@@ -29,7 +29,8 @@ function strategyBody(i) {
   return { name: String(i.name || "My strategy").slice(0, 80), source: "words", user_text: String(i.trader_words || "").slice(0, 1000),
     spec: { description: String(i.description || i.trader_words || "").slice(0, 300), long_entry: (i.long_entry || "").trim(), long_exit: (i.long_exit || "").trim(),
       short_entry: short ? i.short_entry.trim() : "", short_exit: short ? (i.short_exit || "").trim() : "", allow_short: short,
-      stop_atr: Number(i.stop_atr) || 2, take_profit_r: Number(i.take_profit_r) || null, params, param_space: space } };
+      stop_atr: Number(i.stop_atr) || 2, take_profit_r: Number(i.take_profit_r) || null, params, param_space: space,
+      direction: short ? "both" : "long", type: String(i.type || "Read from your words").slice(0, 80), market: String(i.market || i.test_market || ""), tf: String(i.tf || i.test_timeframe || "") } };
 }
 
 async function backtest(id, market, tf, tune) {
@@ -39,6 +40,7 @@ async function backtest(id, market, tf, tune) {
   if (r.tuning) out.tuning = { chosen_settings: r.tuning.best_params, original_settings: r.tuning.original_params,
     untouched_test_window: { tuned: pick(r.tuning.test, METRICS), original: pick(r.tuning.test_with_original_params, METRICS), buy_and_hold: pick(r.tuning.test_buy_and_hold, METRICS) },
     note: "The desks now use the chosen settings for this market and timeframe." };
+  if (r.warnings?.length) out.warnings = r.warnings.map((w) => w.text);     // e.g. rules that can never be true together: tell the trader
   changed("strategies");
   return out;
 }
@@ -279,17 +281,21 @@ async function basicTurn(ui, text) {
     ui.text(msg);
     return msg;
   }
-  const lines = [`Claude isn't connected here, so I used the built-in keyword reader${spec.parsed_by ? ` (${spec.parsed_by})` : ""}. ${spec.explanation || ""}`,
-    `**${spec.name}**`, `Long entry: \`${spec.long_entry || "-"}\``, `Long exit: \`${spec.long_exit || "-"}\``];
-  if (spec.short_entry) lines.push(`Short entry: \`${spec.short_entry}\``, `Short exit: \`${spec.short_exit || "-"}\``);
-  lines.push(`Stop ${spec.stop_atr ?? 2} x ATR${spec.take_profit_r ? `, target ${spec.take_profit_r}R` : ""}. Settings: \`${JSON.stringify(spec.params || {})}\``, "Shall I save it and put it on a desk?");
+  const fill = (rule) => String(rule || "-").replace(/\{(\w+)\}/g, (all, k) => (spec.params?.[k] == null ? all : spec.params[k]));   // rsi({rsi_n}) -> rsi(14)
+  const lines = [`Claude isn't connected here, so I used the built-in keyword reader${spec.parsed_by && !/keyword/i.test(spec.parsed_by) ? ` (${spec.parsed_by})` : ""}. ${spec.explanation || ""}`,
+    `**${spec.name}**`, `Long entry: \`${fill(spec.long_entry)}\``, `Long exit: \`${fill(spec.long_exit)}\``];
+  if (spec.short_entry) lines.push(`Short entry: \`${fill(spec.short_entry)}\``, `Short exit: \`${fill(spec.short_exit)}\``);
+  lines.push(`Stop ${spec.stop_atr ?? 2} x ATR${spec.take_profit_r ? `, target ${spec.take_profit_r}R` : ""}.${spec.market || spec.tf ? ` I will test it on ${[spec.market, spec.tf && `${spec.tf} bars`].filter(Boolean).join(", ")}, as you wrote.` : ""}`, "Shall I save it and put it on a desk?");
   const input = { ...spec, trader_words: text, params: Object.entries(spec.params || {}).map(([name, value]) => ({ name, value, low: spec.param_space?.[name]?.[0], high: spec.param_space?.[name]?.[1], step: spec.param_space?.[name]?.[2] })) };
+  let savedId = null;                 // a second button press updates the same strategy instead of saving a copy
   const save = (desk) => async (note) => {
     const d = await deskSummary(desk === "none" ? "hybrid" : desk);
-    const out = await TOOL.save_strategy.run({ ...input, test_market: d.markets[0], test_timeframe: d.timeframe, tune: true, add_to_desk: desk }, note);
+    const out = await TOOL.save_strategy.run({ ...input, ...(savedId ? { id: savedId } : {}), test_market: spec.market || d.markets[0], test_timeframe: spec.tf || d.timeframe, tune: false, add_to_desk: desk }, note);
+    savedId = out.saved?.id || savedId;
     const b = out.backtest || {};
     const r1 = (v, k = 1) => (v == null ? "n/a" : Number(v).toFixed(k));
     return `Saved **${out.saved.name}**.` + (b.strategy ? ` Backtest on ${b.market} ${b.timeframe} after costs: return ${r1(b.strategy.total_return_pct)}%, Sharpe ${r1(b.strategy.sharpe, 2)}, max drawdown ${r1(b.strategy.max_drawdown_pct)}%, ${b.strategy.trades} trades (buy and hold Sharpe ${r1(b.buy_and_hold?.sharpe, 2)}).` : b.error ? ` The backtest did not run: ${b.error}` : "")
+      + ((b.warnings || []).length ? "\n" + b.warnings.map((w) => `**Check this:** ${w}`).join("\n") + "\n" : "")
       + (desk !== "none" ? ` It is now on the ${DESK_NAME[desk]} desk next to its other strategies. Open AI Desk and press Run now to see the agents use it.` : " You can add it to a desk from AI Desk, Strategies.");
   };
   ui.text(lines.join("\n"));

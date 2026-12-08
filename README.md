@@ -13,7 +13,7 @@ user a signal or trades a **paper** account by itself. No real money is involved
 |---|---|
 | **Trade** | Market list (equities, commodities, forex), live candlestick chart, paper order panel (market / limit / stop, leverage, take-profit and stop-loss), positions, orders, history and news. **Ask the desk** runs the agents on the market you're looking at. |
 | **AI Desk** | Two tabs: **Hybrid** (LLM agents + algorithms) and **Algorithmic** (algorithms only). The agents sit around a table and talk in speech bubbles as they work. Agent status cards, the desk's paper balance and equity curve, the latest decision with its full debate transcript, and a `desk.py` view of every rule the desk follows. Start, Pause, Stop, Run now, Setup (markets, timeframe, risk, leverage, limits, debate settings), Strategies and **Ask Claude**. |
-| **Strategies** | The three default strategies, plus your own. **New strategy** offers four ways in: talk it through with Claude, describe it in words (the AI writes the rules), start from one of 6 ready templates, or write rules yourself. **Backtest** with Indian costs; **let the AI tune the settings** to fit your strategy to a market (train, validation, test); optional walk-forward. |
+| **Strategies** | The three default strategies, plus your own. Every strategy opens as one form: **name**, **type**, a stepper for each setting with its allowed range and a one-line explanation, **Trade** (Both, Long only, Short only), **Exits** (stop loss, take profit), **Safety** switches (skip wild markets, wait after a stop), the rules with the numbers filled in, and **Test on past data** (7, 30 or 90 days or all history, after Indian costs) with the result and chart next to it. **New strategy** starts from one of 6 ready types, from your own words, from rules you write, or from a chat with Claude. A test that makes no trades says why, for example which entry conditions never happen on the same bar. **Let the AI tune the settings** (train, validation, test) and walk-forward are still there for the full history. Save, or save and put it on a desk in one click. |
 | **Results** | Hybrid desk vs algorithmic desk vs your manual trades, all on separate paper accounts. |
 
 ![Trade page](docs/screenshots/trade.png)
@@ -317,7 +317,7 @@ DATA_SOURCE=demo python -m pytest -q
 
 These cover look-ahead (every strategy is recomputed on data cut at random bars and must give the
 same signal), rule-language safety, NSE costs, next-bar-open fills, an offline desk cycle, the
-LLM code path with a stub model, the Ask Claude endpoint, a trader's own strategy reaching QUANT and
+LLM code path with a stub model, the words reader on a real mean-reversion description, warnings for rules that can never be true together, the Trade switch and safety switches, tests on a recent period, saving without duplicates, the Ask Claude endpoint, a trader's own strategy reaching QUANT and
 COS, several manual positions per market, the LangGraph graph (shape, parallel step, debate loop,
 RISK routing, checkpoints), the Kite and Upstox data layers against stubbed responses, LangSmith tracing and the connect script against a local stand-in server, the Studio graphs, the Streamlit build (the bridge that carries the page's API calls, the events feed, a broker login coming back to the app's address or pasted in), and (with Node installed) that the preview's JavaScript
 engine gives the same signals and backtests as the Python backend.

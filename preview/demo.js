@@ -364,14 +364,34 @@ function setStatus(d, status, note) { d.status = status; d.status_note = note; e
 // ------------------------------------------------------------------ strategies
 let STRATS = null;
 function ruleStrategy(b, id, keep = {}) {
-  const sp = b.spec || {};
-  const s = { id, name: b.name || "My strategy", description: sp.description || "", kind: "rules", params: { ...(sp.params || {}) }, param_space: { ...(sp.param_space || {}) },
-    builtin: null, long_entry: sp.long_entry || "", long_exit: sp.long_exit || "", short_entry: sp.short_entry || "", short_exit: sp.short_exit || "",
-    allow_short: sp.allow_short !== false, stop_atr: sp.stop_atr === undefined ? 2.0 : sp.stop_atr, take_profit_r: sp.take_profit_r ?? null,
-    source: keep.source || b.source || "rules", citation: "", user_text: keep.user_text ?? b.user_text ?? "", last_backtest: null };
+  const sp = { builtin: keep.builtin, citation: keep.citation, ...(b.spec || {}) };
+  const s = E.strategyFromSpec(b.name, sp, keep.source || b.source || "rules", b.user_text || keep.user_text || "", id);
   const errs = E.validateStrategy(s);
   if (errs.length) fail(errs.join("; "));
   return s;
+}
+// One test of a strategy on demo bars (the backend's _backtest). `saved` is the stored record to remember the result on.
+async function runTest(s, b, saved) {
+  const mk = mkt(b.market || "GOLD"), tf = b.tf || "1d", ac = mk.asset_class, f = frame(mk.id, tf), n = f.close.length;
+  await tick0();
+  const start = E.windowStart(f, b.days || 0), whole = start === 0, span = n ? (f.time[n - 1] - f.time[start]) / 86400 : 0;
+  const out = { source: "demo", market: mk.id, tf, bars: n - start, days: Math.round(span * 10) / 10, days_asked: b.days || 0, round_trip_cost_bps: E.roundTripBps(ac, tf) };
+  out.full = E.run(f, s, ac, tf, { start });
+  out.buy_and_hold = E.buyAndHold(f, ac, tf, start).metrics;
+  out.warnings = E.diagnose(s, f, null, start, out.full.metrics.trades || 0);
+  if (b.days && span < b.days * 0.9) out.warnings.push({ kind: "short_history", text: `You asked for ${b.days} days, but only ${Math.round(span)} days of ${tf} history are available for ${mk.id}, so the test used all of it.` });
+  const lb = saved ? saved.last_backtest || {} : {}, tunable = Object.keys(s.param_space || {}).length > 0;
+  if (b.tune && tunable && whole) {
+    await tick0();
+    out.tuning = E.tune(f, s, ac, tf);
+    if (saved) (lb.tuned_params = lb.tuned_params || {})[`${mk.id}|${tf}`] = out.tuning.best_params;
+  }
+  if (b.walk_forward && whole) { await tick0(); out.walk_forward = E.walkForward(f, s, ac, tf, { trials: tunable ? 10 : 0 }); }
+  if (saved) {
+    lb.summary = { market: mk.id, tf, ...Object.fromEntries(["sharpe", "total_return_pct", "max_drawdown_pct", "trades"].map((k) => [k, out.full.metrics[k]])) };
+    saved.last_backtest = lb;
+  }
+  return out;
 }
 const tick0 = () => sleep(20);     // let the page paint between heavy steps
 
@@ -437,37 +457,42 @@ const routes = [
     return pub(d);
   }],
   ["GET", /^\/api\/strategies$/, () => ({ ...D.strategies, strategies: clone(STRATS) })],
-  ["POST", /^\/api\/strategies\/from-text$/, (m, b) => fromText(String(b.text || ""), D.strategies.guide, D.strategies.templates)],
-  ["POST", /^\/api\/strategies$/, (m, b) => { const s = ruleStrategy(b, "u_" + Math.random().toString(16).slice(2, 10)); STRATS.push(s); return s; }],
+  ["POST", /^\/api\/strategies\/from-text$/, (m, b) => fromText(String(b.text || ""), D.strategies.guide, D.strategies.templates, D.markets.markets)],
+  ["POST", /^\/api\/strategies\/test$/, async (m, b) => {
+    const saved = b.id ? STRATS.find((x) => x.id === b.id) : null;
+    if (!b.spec && !saved) fail("Not found");
+    const s = b.spec ? ruleStrategy({ name: b.name, spec: b.spec }, saved ? saved.id : "test", saved || {}) : saved;
+    return runTest(s, b, saved && E.sameLogic(saved, s) ? saved : null);
+  }],
+  ["POST", /^\/api\/strategies$/, (m, b) => {
+    const s = ruleStrategy(b, "u_" + Math.random().toString(16).slice(2, 10));
+    const twin = STRATS.find((x) => x.source !== "default" && x.name === s.name && E.sameLogic(x, s));   // two clicks keep one copy
+    if (twin) return { ...clone(twin), already_saved: true };
+    STRATS.push(s);
+    return s;
+  }],
   ["PUT", /^\/api\/strategies\/(\w+)$/, (m, b) => {
     const i = STRATS.findIndex((x) => x.id === m[1]);
     if (i < 0) fail("Not found");
-    if (STRATS[i].source === "default") fail("Default strategies can't be edited; tune them or make a copy.");
-    STRATS[i] = ruleStrategy(b, m[1], STRATS[i]);
-    return STRATS[i];
+    if (STRATS[i].source === "default") fail("Default strategies can't be edited. Save your changes as a copy instead.");
+    const s = ruleStrategy(b, m[1], STRATS[i]);
+    if (E.sameLogic(STRATS[i], s)) s.last_backtest = STRATS[i].last_backtest;
+    STRATS[i] = s;
+    return s;
+  }],
+  ["DELETE", /^\/api\/strategies\/(\w+)\/tuning$/, (m) => {
+    const s = STRATS.find((x) => x.id === m[1]) || fail("Not found");
+    if (s.last_backtest) delete s.last_backtest.tuned_params;
+    return s;
   }],
   ["DELETE", /^\/api\/strategies\/(\w+)$/, (m) => {
     STRATS = STRATS.filter((x) => x.id !== m[1]);
-    Object.values(DESKS).forEach((d) => (d.settings.strategies = d.settings.strategies.filter((x) => x !== m[1])));
+    Object.values(DESKS).forEach((d) => { const left = d.settings.strategies.filter((x) => x !== m[1]); d.settings.strategies = left.length ? left : ["tsmom", "reversal", "breakout"]; });
     return { ok: true };
   }],
   ["POST", /^\/api\/strategies\/(\w+)\/backtest$/, async (m, b) => {
     const s = STRATS.find((x) => x.id === m[1]) || fail("Not found");
-    const mk = mkt(b.market || "GOLD"), tf = b.tf || "1d", ac = mk.asset_class, f = frame(mk.id, tf);
-    await tick0();
-    const out = { source: "demo", market: mk.id, tf, bars: f.close.length, round_trip_cost_bps: E.roundTripBps(ac, tf) };
-    out.full = E.run(f, s, ac, tf);
-    out.buy_and_hold = E.buyAndHold(f, ac, tf).metrics;
-    const lb = s.last_backtest || {}, tunable = Object.keys(s.param_space || {}).length > 0;
-    if (b.tune && tunable) {
-      await tick0();
-      out.tuning = E.tune(f, s, ac, tf);
-      (lb.tuned_params = lb.tuned_params || {})[`${mk.id}|${tf}`] = out.tuning.best_params;
-    }
-    if (b.walk_forward) { await tick0(); out.walk_forward = E.walkForward(f, s, ac, tf, { trials: tunable ? 10 : 0 }); }
-    lb.summary = { market: mk.id, tf, ...Object.fromEntries(["sharpe", "total_return_pct", "max_drawdown_pct", "trades"].map((k) => [k, out.full.metrics[k]])) };
-    s.last_backtest = lb;
-    return out;
+    return runTest(s, b, s);
   }],
 ];
 
