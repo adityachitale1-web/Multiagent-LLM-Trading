@@ -87,7 +87,10 @@ export function candidates(templates = [], strategies = []) {
     seen.add(s.name); seen.add(s.id);
   }
   for (const c of CANDIDATES.filter((x) => x.id && !seen.has(x.id) && !strategies.length)) { out.push(c); seen.add(c.id); }
-  for (const t of templates.length ? templates : CANDIDATES.filter((c) => c.template).map((c) => ({ name: c.template }))) {
+  // Once the library's built-in strategies carry fit data, they already cover the templates' ideas
+  // (often under a slightly different name), so templates are only offered for older libraries.
+  const builtInLibrary = strategies.filter((x) => x.source === "default" && x.fit).length > 3;
+  for (const t of builtInLibrary ? [] : templates.length ? templates : CANDIDATES.filter((c) => c.template).map((c) => ({ name: c.template }))) {
     if (seen.has(t.name)) continue;
     const base = CANDIDATES.find((c) => c.template === t.name);
     out.push(fromFit(base || { key: t.name, template: t.name, why: t.description }, t.fit || {}));
