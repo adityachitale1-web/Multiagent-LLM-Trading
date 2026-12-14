@@ -221,3 +221,15 @@ def test_data_source_endpoint(monkeypatch, tmp_path):
     assert r.status_code == 200 and r.json()["data_source"] == "upstox" and "commodities" in r.json()["sessions"]
     assert c.post("/api/data/source", json={"source": "nope"}).status_code == 400
     assert c.post("/api/data/source", json={"source": "demo"}).json()["live"] is False
+
+
+def test_every_chart_timeframe_uses_upstox_units_or_builds_them(up):
+    key = "NSE_EQ|INE002A01018"
+    for tf, path in (("1m", "/minutes/1"), ("3m", "/minutes/3"), ("5m", "/minutes/5"), ("15m", "/minutes/15"),
+                     ("1h", "/hours/1"), ("4h", "/hours/4"), ("1d", "/days/1")):
+        up._http.calls.clear()
+        up.candles(key, tf)
+        assert up._http.calls and all(path in c for c in up._http.calls), tf
+    up._http.calls.clear()
+    w1 = up.candles(key, "1w")                        # weekly: built from day bars so this week is included
+    assert all("/days/1" in c for c in up._http.calls) and len(w1) >= 2

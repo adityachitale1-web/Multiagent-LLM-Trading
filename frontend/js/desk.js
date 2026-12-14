@@ -1,4 +1,4 @@
-import { api, $, $$, h, esc, inr, num, pct, cls, signed, ago, timeStr, toast, onLive, latestQuotes, makeChart } from "./ui.js";
+import { api, $, $$, h, esc, inr, num, pct, cls, signed, ago, timeStr, toast, onLive, latestQuotes, makeChart, tfLabel } from "./ui.js";
 import { state } from "./app.js";
 import { openChat } from "./chat.js";
 import { can, info as profileInfo } from "./profile.js";
@@ -271,7 +271,7 @@ ${mode === "hybrid" ? `  weights θ        ${n(`LLM ${s.weights.llm} · algo ${s
     }
     scrSeries.setData(d.candles.map((c) => ({ time: c.time, open: c.open, high: c.high, low: c.low, close: c.close })));
     scrChart.timeScale().fitContent();
-    $("#scr-lbl").textContent = `${marketId} ${desk.settings.timeframe} · live setup`;
+    $("#scr-lbl").textContent = `${marketId} ${tfLabel(desk.settings.timeframe)} · live setup`;
   }
 
   function drawTape() {
@@ -283,12 +283,12 @@ ${mode === "hybrid" ? `  weights θ        ${n(`LLM ${s.weights.llm} · algo ${s
 
   function drawHeader() {
     $("#dk-title").textContent = mode === "hybrid" ? "NAVTARK AI DESK · HYBRID" : "NAVTARK AI DESK · ALGORITHMIC";
-    $("#dk-sub").textContent = `${desk.status.toUpperCase()} · ${desk.settings.timeframe} bars · ${desk.settings.markets.length} markets · ${desk.cycles} cycles`;
+    $("#dk-sub").textContent = `${desk.status.toUpperCase()} · ${tfLabel(desk.settings.timeframe)} bars · ${desk.settings.markets.length} markets · ${desk.cycles} cycles`;
     const st = $("#dk-status");
     st.textContent = desk.status === "running" ? "LIVE" : "PAUSED";
     st.className = "statuspill " + desk.status;
     $("#dk-notice").textContent = desk.busy_market ? `Working on ${desk.busy_market}…` : desk.status === "running"
-      ? `Desk running: it decides on every closed ${desk.settings.timeframe} bar. Use Run now to trigger a cycle immediately.` : `Desk paused: ${desk.status_note}`;
+      ? `Desk running: it decides on every closed ${tfLabel(desk.settings.timeframe)} bar. Use Run now to trigger a cycle immediately.` : `Desk paused: ${desk.status_note}`;
     $$("#modetabs button").forEach((b) => b.classList.toggle("active", b.dataset.m === mode));
     if (!can("algo_desk")) {
       $("#dk-title").textContent = "NAVTARK AI DESK · SIGNALS";
@@ -348,7 +348,7 @@ ${mode === "hybrid" ? `  weights θ        ${n(`LLM ${s.weights.llm} · algo ${s
       <b>Markets <span class="muted" id="mcount"></span></b>
       ${["equities", "commodities", "forex"].map((c) => `<div class="muted" style="margin:8px 0 4px;text-transform:capitalize">${c}</div>
         <div class="mgrid">${state.markets.filter((m) => m.asset_class === c).map((m) => `<button data-m="${m.id}" class="${s.markets.includes(m.id) ? "on" : ""}">${m.id}<br><small class="muted">${esc(m.name)}</small></button>`).join("")}</div>`).join("")}
-      <div class="row"><span>Timeframe</span><div class="tabs" id="su-tf">${state.timeframes.map((t) => `<button class="tab ${t === s.timeframe ? "active" : ""}" data-t="${t}">${t}</button>`).join("")}</div></div>
+      <div class="row"><span>Timeframe</span><div class="tabs" id="su-tf">${state.timeframes.map((t) => `<button class="tab ${t === s.timeframe ? "active" : ""}" data-t="${t}">${tfLabel(t)}</button>`).join("")}</div></div>
       <div class="row"><span>Risk per trade (% of equity)</span><input type="number" step="0.1" min="0.1" max="5" id="su-risk" value="${s.risk_per_trade}"></div>
       ${pro ? "" : `<p class="muted">Your ${esc(profileInfo()?.label.toLowerCase() || "")} profile keeps this simple: up to ${lim.markets} markets, ${lim.max_open} open positions and leverage of at most ${lim.leverage.equities}x / ${lim.leverage.commodities}x / ${lim.leverage.forex}x. Portfolio limits and the debate settings come with the institutional profile.</p>`}
       <div class="row" ${pro ? "" : "hidden"}><span>Leverage: equities / commodities / forex</span><span><input type="number" min="1" max="5" id="su-le" value="${s.leverage.equities}" style="width:60px"> <input type="number" min="1" max="20" id="su-lc" value="${s.leverage.commodities}" style="width:60px"> <input type="number" min="1" max="30" id="su-lf" value="${s.leverage.forex}" style="width:60px"></span></div>

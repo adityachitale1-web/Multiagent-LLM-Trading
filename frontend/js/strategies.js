@@ -1,4 +1,4 @@
-import { api, $, $$, h, esc, num, pct, cls, toast, makeChart, timeStr } from "./ui.js";
+import { api, $, $$, h, esc, num, pct, cls, toast, makeChart, timeStr, tfLabel } from "./ui.js";
 import { state } from "./app.js";
 import { openChat } from "./chat.js";
 import { can, profile } from "./profile.js";
@@ -11,7 +11,11 @@ const RULES = [["long_entry", "Long entry"], ["long_exit", "Long exit"], ["short
 const SOURCE = { default: "default · research", words: "written from your words", ready: "from a template", copy: "your copy", rules: "your rules" };
 // what makes two strategies trade differently (the backend's same_logic)
 const LOGIC = ["builtin", "long_entry", "long_exit", "short_entry", "short_exit", "params", "direction", "stop_atr", "take_profit_r", "vol_guard", "cooldown"];
-const periodsFor = (tf) => (tf === "1d" ? [[365, "1 year"], [1095, "3 years"], [0, "All"]] : [[7, "7 days"], [30, "30 days"], [90, "90 days"], [0, "All"]]);
+const LONG_TF = ["1d", "1w"], SHORT_TF = ["1m", "3m"];   // daily/weekly bars: years; 1-3 minute bars: a few days at most
+const periodsFor = (tf) => (LONG_TF.includes(tf) ? [[365, "1 year"], [1095, "3 years"], [0, "All"]]
+  : SHORT_TF.includes(tf) ? [[1, "1 day"], [3, "3 days"], [7, "7 days"], [0, "All"]]
+  : [[7, "7 days"], [30, "30 days"], [90, "90 days"], [0, "All"]]);
+const defaultDays = (tf) => (LONG_TF.includes(tf) || SHORT_TF.includes(tf) ? 0 : 30);
 // the "best for" labels (backend/strategies.py _fit) in words, and the filters over the strategy list
 const STYLE = { trend: "Trend", reversion: "Mean reversion", breakout: "Breakout" };
 const RISK = { calm: "calm", normal: "medium risk", wild: "high risk" };
@@ -98,7 +102,7 @@ export async function renderStrategies(view, arg) {
     const first = copy(st), firstLogic = logic();
     const last = saved?.last_backtest?.summary;
     const tf0 = state.timeframes.includes(st.tf) ? st.tf : last?.tf || "1d";
-    const test = { market: state.byId[st.market] ? st.market : last?.market || "GOLD", tf: tf0, days: tf0 === "1d" ? 0 : 30, tune: false, wf: false };
+    const test = { market: state.byId[st.market] ? st.market : last?.market || "GOLD", tf: tf0, days: defaultDays(tf0), tune: false, wf: false };
     let chart = null, editRules = !!o.editRules, running = false;
     const q = (sel) => $(sel, root), qa = (sel) => $$(sel, root);
 
@@ -126,7 +130,7 @@ export async function renderStrategies(view, arg) {
       <div class="sf-test"><div class="sf-sec"><h4>Test on past data</h4>
         <div class="sf-row"><div class="seg sf-days"></div><button type="button" class="btn sf-run">Run test</button></div>
         <div class="sf-on">Tests on <select class="sf-mkt">${state.markets.map((m) => `<option value="${m.id}">${m.id} · ${esc(m.name)}</option>`).join("")}</select>
-          <select class="sf-tf">${state.timeframes.map((t) => `<option>${t}</option>`).join("")}</select> bars</div>
+          <select class="sf-tf">${state.timeframes.map((t) => `<option value="${t}">${tfLabel(t)}</option>`).join("")}</select> bars</div>
         <div class="sf-on" ${can("tuning") ? "" : "hidden"}><label><input type="checkbox" class="sf-tune"> Let the AI tune the settings</label> <label><input type="checkbox" class="sf-wf"> Walk-forward</label> <span class="dim sf-allonly"></span></div>
         <div class="sf-help">See how this strategy would have traded on past prices, after Indian trading costs, with every order filled at the next bar's open.</div>
         <div class="sf-out"></div></div></div>
@@ -233,7 +237,7 @@ export async function renderStrategies(view, arg) {
       q(".sf-allonly").textContent = all ? "" : "(these two need the All period)";
     }
     q(".sf-mkt").onchange = () => { test.market = q(".sf-mkt").value; };
-    q(".sf-tf").onchange = () => { test.tf = q(".sf-tf").value; if (!periodsFor(test.tf).some(([d]) => d === test.days)) test.days = test.tf === "1d" ? 0 : 30; drawTest(); };
+    q(".sf-tf").onchange = () => { test.tf = q(".sf-tf").value; if (!periodsFor(test.tf).some(([d]) => d === test.days)) test.days = defaultDays(test.tf); drawTest(); };
 
     const spec = () => ({ description: st.description || "", type: st.type || "", market: test.market, tf: test.tf, builtin: st.builtin, citation: st.citation || "",
       params: st.params, param_space: st.param_space, direction: st.direction, allow_short: st.direction !== "long",

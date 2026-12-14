@@ -90,7 +90,7 @@ export const TOOLS = [
     schema: { type: "object", required: ["name", "long_entry"], properties: { ...STRATEGY_FIELDS,
       id: { type: "string", description: "Only to update a strategy that already exists" },
       test_market: { type: "string", description: "Market id to backtest on, e.g. GOLD. Omit to skip the test." },
-      test_timeframe: { type: "string", enum: ["5m", "15m", "1h", "1d"] },
+      test_timeframe: { type: "string", enum: ["1m", "3m", "5m", "15m", "1h", "4h", "1d", "1w"] },
       tune: { type: "boolean", description: "Let the tuner fit the params (train, validation, one test)" },
       add_to_desk: { type: "string", enum: ["none", "hybrid", "algo", "both"], description: "Which desk should trade it" },
       only_this_strategy: { type: "boolean", description: "true: the desk trades this strategy alone; false: alongside its current ones" } } },
@@ -114,7 +114,7 @@ export const TOOLS = [
   { name: "backtest_strategy",
     description: "Backtest a saved strategy on one market and timeframe after Indian trading costs, optionally tuning its settings. Returns return, Sharpe, drawdown and trades next to buy and hold.",
     schema: { type: "object", required: ["id", "market"], properties: { id: { type: "string" }, market: { type: "string" },
-      timeframe: { type: "string", enum: ["5m", "15m", "1h", "1d"] }, tune: { type: "boolean" } } },
+      timeframe: { type: "string", enum: ["1m", "3m", "5m", "15m", "1h", "4h", "1d", "1w"] }, tune: { type: "boolean" } } },
     async run(i, note) {
       const mk = String(i.market).toUpperCase(), tf = i.timeframe || "1d";
       note(`Backtesting on ${mk} ${tf}${i.tune ? " and tuning the settings" : ""}…`);
@@ -124,7 +124,7 @@ export const TOOLS = [
     description: "Change what a desk trades and how: its strategies (add, replace or remove), markets, timeframe, risk and thresholds, the weight on the LLM side (hybrid only), and start, pause or ask for a decision now. Returns the desk's setup afterwards.",
     schema: { type: "object", required: ["desk"], properties: { desk: { type: "string", enum: ["hybrid", "algo"] },
       strategy_ids: { type: "array", items: { type: "string" } }, strategy_mode: { type: "string", enum: ["add", "replace", "remove"] },
-      markets: { type: "array", items: { type: "string" } }, timeframe: { type: "string", enum: ["5m", "15m", "1h", "1d"] },
+      markets: { type: "array", items: { type: "string" } }, timeframe: { type: "string", enum: ["1m", "3m", "5m", "15m", "1h", "4h", "1d", "1w"] },
       risk_per_trade: { type: "number", description: "% of equity risked per trade" }, max_open: { type: "number" },
       stop_atr: { type: "number" }, take_profit_r: { type: "number" }, entry_threshold: { type: "number", description: "|score| needed to open, 0 to 1" },
       llm_weight: { type: "number", description: "0 to 1; the algorithmic side gets the rest" },
