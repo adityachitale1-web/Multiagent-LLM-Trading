@@ -5,7 +5,7 @@ import { renderStrategies } from "./strategies.js";
 import { renderResults } from "./results.js";
 import { mountChat } from "./chat.js";
 import { renderSetup } from "./setup.js";
-import { loadProfile, onProfile, info as profileInfo, kind as profileKind } from "./profile.js";
+import { loadProfile, onProfile, profile, info as profileInfo, kind as profileKind } from "./profile.js";
 
 export const state = { markets: [], byId: {}, status: {} };
 
@@ -13,8 +13,9 @@ const routes = { setup: renderSetup, trade: renderTrade, desk: renderDesk, strat
 let cleanup = null;
 
 async function route() {
-  // no page named: a new user starts on Setup, others on their profile's home page
-  const [name = profileKind() ? profileInfo().home : "setup", arg] = location.hash.replace(/^#\/?/, "").split("/").map((x) => x || undefined);
+  // no page named: a user who has not taken the goals quiz starts on Setup, others on their profile's home page
+  const quizDone = Object.keys(profile().profile?.answers || {}).length > 0;
+  const [name = profileKind() && quizDone ? profileInfo().home : "setup", arg] = location.hash.replace(/^#\/?/, "").split("/").map((x) => x || undefined);
   $$(".nav a").forEach((a) => a.classList.toggle("active", a.dataset.r === name));
   if (cleanup) { try { cleanup(); } catch (e) { console.error(e); } cleanup = null; }
   const view = $("#view");
