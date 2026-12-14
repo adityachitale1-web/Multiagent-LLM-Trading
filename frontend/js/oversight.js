@@ -53,9 +53,11 @@ async function previewCall(path, opts = {}) {
     if (body.mode) d.settings.mode = body.mode;
     if (body.daily_loss_limit != null) d.settings.daily_loss_limit = body.daily_loss_limit;
     if (body.guardrails) d.settings.guardrails = { ...d.settings.guardrails, ...body.guardrails };
+    if (body.models) { d.settings.models = { ...d.settings.models, ...body.models }; REC.models.desks[m[1]] = d.settings.models; }
     return d;
   }
   if ((m = p.match(/^\/api\/desk\/(\w+)$/))) return deskOf(m[1]);
+  if (p === "/api/models/train") throw new Error("Retraining needs the app's server. The preview shows the models as they were trained when it was recorded.");
   if (p === "/api/audit") {
     const k = q.get("kind"), c = q.get("cycle");
     return { entries: REC.audit.filter((e) => (!k || e.kind === k) && (!c || e.cycle === c)).slice(0, +(q.get("limit") || 300)) };
@@ -73,21 +75,21 @@ async function previewCall(path, opts = {}) {
   }
   if ((m = p.match(/^\/api\/knowledge\/(\w+)$/)) && method === "DELETE") { REC.knowledge.passages = REC.knowledge.passages.filter((x) => x.id !== m[1]); return {}; }
   const key = { "/api/audit/verify": "verify", "/api/audit/stats": "stats", "/api/journal": "journal", "/api/journal/weekly": "weekly",
-    "/api/calendar": "calendar", "/api/correlation/pairs": "pairs", "/api/correlation/matrix": "matrix", "/api/knowledge": "knowledge", "/api/routing": "routing" }[p];
+    "/api/models": "models", "/api/calendar": "calendar", "/api/correlation/pairs": "pairs", "/api/correlation/matrix": "matrix", "/api/knowledge": "knowledge", "/api/routing": "routing" }[p];
   if (key) return REC[key];
   throw new Error(`Not available in the preview: ${p}`);
 }
 const call = isPreview ? previewCall : api;
 const left = (ts) => { const m = Math.round((ts - Date.now() / 1000) / 60); return m > 0 ? `expires in ${m} min` : "expired"; };
 const TABS = [["exec", "Execution & guardrails"], ["votes", "Agent votes"], ["audit", "Audit log"], ["journal", "Journal"],
-  ["macro", "Calendar & correlations"], ["knowledge", "Knowledge base"], ["routing", "Model routing"]];
+  ["macro", "Calendar & correlations"], ["knowledge", "Knowledge base"], ["models", "Trained models"], ["routing", "Model routing"]];
 
 export async function renderOversight(view, arg) {
   if (!$("#ov-css")) document.head.appendChild(h(`<style id="ov-css">${CSS}</style>`));
   const tab = TABS.some(([k]) => k === arg) ? arg : "exec";
   view.innerHTML = `<div class="ov-tabs">${TABS.map(([k, t]) => `<a class="btn ${k === tab ? "primary" : ""}" href="#oversight/${k}">${t}</a>`).join("")}</div><div id="ov"></div>`;
   const el = $("#ov", view);
-  const fns = { exec: execTab, votes: votesTab, audit: auditTab, journal: journalTab, macro: macroTab, knowledge: knowledgeTab, routing: routingTab };
+  const fns = { exec: execTab, votes: votesTab, audit: auditTab, journal: journalTab, macro: macroTab, knowledge: knowledgeTab, models: modelsTab, routing: routingTab };
   return (await fns[tab](el)) || null;
 }
 
@@ -376,4 +378,59 @@ async function routingTab(el) {
     <div class="kv">Spend at list prices<b>$${num(r.spend.llm_cost_usd, 4)}</b></div>
     <p class="muted" style="font-size:12px">Change with ROUTE_FAST_MODEL, ANTHROPIC_MODEL and ROUTE_DEEP_AGENTS in .env. With AGENT_PROVIDER=offline the agents use transparent rules and no model is called. Every call, with its model, tokens, latency and cost, is in the audit log.</p>
   </div></div>`;
+}
+
+// ------------------------------------------------------------------ trained models
+const pct = (x) => (x == null || isNaN(x) ? "—" : (x * 100).toFixed(1) + "%");
+const MODEL_INFO = {
+  xgb: ["XGBoost", "QUANT", "Gradient-boosted trees on 19 indicator features: chance the next bar closes higher. Counts as one more strategy in QUANT's score."],
+  lstm: ["LSTM", "TECH", "Sequence model on the last 30 bars: chance the next bar closes higher. 35% of TECH's score."],
+  rl: ["Reinforcement learning", "COS", "Policy-gradient agent that learns COS's weights on QUANT rules, XGBoost, TECH rules and the LSTM in place of the fixed blend."],
+};
+function metricsRow(name, t) {
+  if (!t) return "";
+  return `<tr><td>${name}</td><td>${t.n}</td><td><b>${pct(t.accuracy)}</b></td><td>${pct(t.majority_accuracy)}</td><td>${t.auc == null ? "—" : t.auc.toFixed(3)}</td>
+    <td class="${cls(t.strategy_return_pct)}">${signed(t.strategy_return_pct, 2)}%</td><td>${signed(t.buy_hold_return_pct, 2)}%</td></tr>`;
+}
+function modelSet(b) {
+  const m = b.meta, x = b.cards.xgb, l = b.cards.lstm, r = b.cards.rl;
+  const wbar = r ? Object.entries(r.weights).map(([k, w]) => `<div class="kv">${esc(k.replace("_", " "))}<b><span style="display:inline-block;width:${Math.round(w * 160)}px;height:8px;background:#f5b942;border-radius:4px;vertical-align:middle"></span> ${w.toFixed(2)}</b></div>`).join("") : "";
+  const rlRow = (name, v) => v ? `<tr><td>${name}</td><td>${signed(v.return_pct, 2)}%</td><td>${v.sharpe ?? "—"}</td><td>${v.hit_rate == null ? "—" : pct(v.hit_rate)}</td><td>${pct(v.long_share)} / ${pct(v.short_share)}</td></tr>` : "";
+  return `<div class="ov-card"><div class="row1"><span class="big">${esc(b.market)} · ${esc(b.tf)}</span><span class="pill">${esc(m.source)}</span>
+      <span class="muted" style="font-size:12px">trained ${timeStr(m.trained_at)} on ${m.bars} bars (${esc(m.history[0])} to ${esc(m.history[1])}) in ${m.train_seconds}s</span>
+      <span style="flex:1"></span><button class="btn" data-retrain="${esc(b.market)}|${esc(b.tf)}">Retrain</button></div>
+    ${m.source === "demo" ? `<div class="notice" style="margin:6px 0">${esc(m.data_note)}.</div>` : `<div class="muted" style="font-size:12px">${esc(m.data_note)}</div>`}
+    <div class="muted" style="font-size:12px;margin:4px 0">${esc(m.split_method)}: train ${m.splits.train.bars} bars (${esc(m.splits.train.span[0])} to ${esc(m.splits.train.span[1])}),
+      validation ${m.splits.val.bars} (${esc(m.splits.val.span[0])} to ${esc(m.splits.val.span[1])}), test ${m.splits.test.bars} (${esc(m.splits.test.span[0])} to ${esc(m.splits.test.span[1])}). Costs ${m.cost_per_side_bps} bps per side.</div>
+    <table class="t"><tr><th>Out-of-sample test</th><th>Bars</th><th>Accuracy</th><th>Always-majority</th><th>AUC</th><th>Trading its sign</th><th>Buy &amp; hold</th></tr>
+      ${metricsRow("XGBoost (QUANT)", x?.test)}${x?.walk_forward_test ? metricsRow(`XGBoost walk-forward (${x.walk_forward_test.refits} refits)`, x.walk_forward_test) : ""}${metricsRow("LSTM (TECH)", l?.test)}</table>
+    ${x ? `<div class="muted" style="font-size:12px;margin-top:4px">XGBoost: ${x.trees} tree${x.trees === 1 ? "" : "s"} (depth ${x.params.max_depth}, early stopping on validation${x.trees < 5 ? "; validation loss stopped improving almost at once, so the model stays close to 50/50" : ""}). Top features: ${x.top_features.map((f) => `${esc(f.feature)} ${pct(f.gain_share)}`).join(", ")}. Deployed model: ${esc(x.deployed)}.</div>` : ""}
+    ${l ? `<div class="muted" style="font-size:12px">LSTM: ${esc(l.model)}; best epoch ${l.best_epoch} of ${l.epochs_run}. Deployed model: ${esc(l.deployed)}.</div>` : ""}
+    ${r ? `<div style="margin-top:8px"><b>COS's learned weights</b> <span class="muted" style="font-size:12px">(${esc(r.training)})</span>${wbar}
+      <table class="t" style="margin-top:6px"><tr><th>Test period</th><th>Return</th><th>Sharpe</th><th>Hit rate</th><th>Long / short time</th></tr>
+      ${rlRow("RL policy", r.test.rl)}${rlRow("Fixed equal blend", r.test.fixed_equal_blend)}<tr><td>Buy &amp; hold</td><td>${signed(r.test.buy_hold_return_pct, 2)}%</td><td></td><td></td><td></td></tr></table>
+      ${!r.test.rl.long_share && !r.test.rl.short_share ? `<div class="muted" style="font-size:12px">The RL policy chose to stay flat: on this data no mix of the four signals paid for its trading costs, so its weights stay close to equal. COS uses the weights; RISK's entry threshold still decides whether to trade.</div>` : ""}</div>` : ""}
+    ${Object.keys(m.errors || {}).length ? `<div class="bad" style="font-size:12px">${Object.entries(m.errors).map(([k, e]) => `${esc(k)}: ${esc(e)}`).join("; ")}</div>` : ""}
+  </div>`;
+}
+async function modelsTab(el) {
+  const r = await call("/api/models");
+  const desks = r.desks || {};
+  const sw = (desk, k) => `<label class="mk"><input type="checkbox" data-desk="${desk}" data-model="${k}" ${desks[desk]?.[k] ? "checked" : ""}> ${MODEL_INFO[k][0]} in ${MODEL_INFO[k][1]}</label>`;
+  el.innerHTML = `<div class="ov-grid"><div>${r.models.length ? r.models.map(modelSet).join("") : `<div class="empty">No models trained yet. They train on a market's history the first time a desk with them switched on decides on that market, or run <span class="mono">python -m backend.ml.train</span>.</div>`}</div>
+    <div><div class="panel"><div class="panel-h">Switches</div><div class="panel-b">
+      ${Object.entries(MODEL_INFO).map(([k, [n, who, what]]) => `<p style="margin:4px 0 8px"><b>${n}</b> <span class="pill">${who}</span><br><span class="muted" style="font-size:12px">${what}</span></p>`).join("")}
+      <div><b>Hybrid desk</b><br>${sw("hybrid", "xgb")}${sw("hybrid", "lstm")}${sw("hybrid", "rl")}</div>
+      <div style="margin-top:8px"><b>Algorithmic desk</b><br>${sw("algo", "xgb")}</div>
+      <p class="muted" style="font-size:12px;margin-top:10px">Switched off, the desk falls back to its rule-based agents and COS's fixed blend. The models only produce probabilities and weights: RISK still sizes every trade and sets every stop. Each model call is in the audit log (kind "model").</p>
+    </div></div></div></div>`;
+  $$("[data-model]", el).forEach((c) => (c.onchange = async () => {
+    try { await call(`/api/desk/${c.dataset.desk}/settings`, { method: "POST", body: { models: { ...(desks[c.dataset.desk] || {}), [c.dataset.model]: c.checked } } });
+      toast(`${MODEL_INFO[c.dataset.model][0]} ${c.checked ? "on" : "off"} for the ${c.dataset.desk === "hybrid" ? "Hybrid" : "Algorithmic"} desk`); modelsTab(el); } catch (e) { toast(e.message, true); }
+  }));
+  $$("[data-retrain]", el).forEach((b) => (b.onclick = async () => {
+    const [market, tf] = b.dataset.retrain.split("|");
+    b.disabled = true; b.textContent = "Training…";
+    try { await call("/api/models/train", { method: "POST", body: { market, tf } }); toast(`Retrained ${market} ${tf}`); modelsTab(el); } catch (e) { toast(e.message, true); b.disabled = false; b.textContent = "Retrain"; }
+  }));
 }

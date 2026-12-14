@@ -53,6 +53,7 @@ class View:
     changed: bool = False
     because: str = ""
     brain: str = "rules"
+    model: dict = field(default_factory=dict)     # trained-model readings behind this view (XGBoost, LSTM)
 
     def to_dict(self) -> dict:
         return self.__dict__.copy()
@@ -117,10 +118,39 @@ def _from_llm(agent: str, out: dict, cos: bool = False) -> View:
 
 
 # ======================================================================== analysts
-async def technical(m: Market, snap: dict, tf: str) -> View:
-    out = await _ask("TECH", "technical analyst", {"market": m.name, "timeframe": tf, "indicators": snap}, ANALYST_SCHEMA)
+LSTM_SHARE = 0.35      # how much of TECH's score comes from the LSTM forecast when it is switched on
+
+
+def lstm_line(sig: dict) -> str:
+    return (f"LSTM forecast: {sig['p_up'] * 100:.0f}% chance the next bar closes higher "
+            f"(out-of-sample accuracy {sig['test_accuracy'] * 100:.1f}% on {sig['test_n']} test bars).")
+
+
+async def technical(m: Market, snap: dict, tf: str, lstm: dict | None = None) -> View:
+    rules = technical_rules(snap)
+    data = {"market": m.name, "timeframe": tf, "indicators": snap}
+    if lstm:
+        data["lstm_forecast"] = {"p_up_next_bar": lstm["p_up"], "score": lstm["score"],
+                                 "out_of_sample_accuracy": lstm["test_accuracy"], "out_of_sample_auc": lstm["test_auc"],
+                                 "note": "a trained sequence model's forecast; weigh it by its out-of-sample accuracy"}
+    out = await _ask("TECH", "technical analyst", data, ANALYST_SCHEMA)
+    model = {"rules_score": round(rules.score, 4)}
+    if lstm:
+        model["lstm"] = lstm
     if out:
-        return _from_llm("TECH", out)
+        v = _from_llm("TECH", out)
+        v.model = model
+        return v
+    if not lstm:
+        rules.model = model
+        return rules
+    s = clip((1 - LSTM_SHARE) * rules.score + LSTM_SHARE * lstm["score"])
+    say = rules.say.rsplit(" I score", 1)[0] + f" {lstm_line(lstm)} Rules {rules.score:+.2f}, LSTM {lstm['score']:+.2f}: I score {s:+.2f}."
+    return View("TECH", s, rules.confidence, say, rules.evidence + [f"LSTM P(up) {lstm['p_up'] * 100:.0f}%"], model=model)
+
+
+def technical_rules(snap: dict) -> View:
+    """TECH's transparent indicator rules (also replayed bar by bar in ml/data.py:tech_rules)."""
     c = snap["close"]
     s, ev = 0.0, []
     if snap.get("sma50"):
@@ -204,14 +234,23 @@ async def sentiment(m: Market, heads: list[dict], now: int) -> View:
 
 
 def quant_view(results: list[dict]) -> View:
-    """results: [{"name", "target", "detail"}] from the strategy set."""
+    """results: [{"name", "target", "detail"}] from the strategy set; a row with "model" is the
+    XGBoost direction model, which counts as one more strategy in the average."""
     if not results:
         return View("QUANT", 0.0, 0.0, "No strategies selected.", [])
     s = clip(float(np.mean([r["target"] for r in results])))
     parts = [f"{r['name']} {r['target']:+.2f}" for r in results]
     agree = sum(1 for r in results if np.sign(r["target"]) == np.sign(s) and s != 0)
     say = "; ".join(parts) + f". Algo score {s:+.2f}" + (f", {agree}/{len(results)} agree." if s else ".")
-    return View("QUANT", s, 0.3 + 0.6 * (agree / len(results) if s else 0.2), say, parts)
+    model = {}
+    rules = [r for r in results if not r.get("model")]
+    xgb = next((r for r in results if r.get("model") == "xgb"), None)
+    if xgb:
+        model = {"rules_score": round(clip(float(np.mean([r["target"] for r in rules]))) if rules else 0.0, 4),
+                 "xgb": xgb["signal"]}
+        say += (f" XGBoost gives {xgb['signal']['p_up'] * 100:.0f}% odds of an up bar "
+                f"(out-of-sample accuracy {xgb['signal']['test_accuracy'] * 100:.1f}%).")
+    return View("QUANT", s, 0.3 + 0.6 * (agree / len(results) if s else 0.2), say, parts, model=model)
 
 
 # ======================================================================== debate
@@ -302,10 +341,13 @@ def trader_note(trader: list[dict] | None) -> str:
 
 async def cos_decide(m: Market, analysts: list[View], quant: View, debate: dict, weights: dict,
                      position: dict | None, mode: str, trader: list[dict] | None = None,
-                     knowledge: list[dict] | None = None) -> dict:
+                     knowledge: list[dict] | None = None, learned: dict | None = None) -> dict:
     llm_score = debate["score"] if mode == "hybrid" else 0.0
     analyst_avg = (sum(v.score * v.confidence for v in analysts) / (sum(v.confidence for v in analysts) + 1e-9)) if analysts else 0.0
-    if mode == "hybrid":
+    rl = learned_blend(analysts, quant, debate, weights, learned) if mode == "hybrid" and learned else None
+    if rl:
+        blend = rl["blend"]
+    elif mode == "hybrid":
         # learned-weight slot θ: default 50/50 between the LLM side and the algorithmic engine
         blend = clip(weights.get("llm", 0.5) * (0.6 * llm_score + 0.4 * analyst_avg) + weights.get("algo", 0.5) * quant.score)
     else:
@@ -319,6 +361,7 @@ async def cos_decide(m: Market, analysts: list[View], quant: View, debate: dict,
             "market": m.name, "analysts": [v.to_dict() for v in analysts], "algorithmic_engine": quant.to_dict(),
             "debate": {k: v for k, v in debate.items() if k != "transcript"},
             "formula_blend_score": round(blend, 3), "current_position": position,
+            **({"learned_weights_rl": rl} if rl else {}),
             "trader_strategies": trader or [],
             "knowledge": knowledge or [],
             "instructions": "Decide buy, sell or hold. Respect the formula blend unless the evidence clearly "
@@ -335,10 +378,18 @@ async def cos_decide(m: Market, analysts: list[View], quant: View, debate: dict,
         ids = {k["id"] for k in knowledge or []}
         return {"action": act, "score": blend, "conviction": conv, "say": out.get("say", ""),
                 "rationale": out.get("rationale", ""), "minority_report": out.get("minority_report", ""),
-                "citations": [c for c in out.get("citations", []) if c in ids], "brain": _brain(True)}
+                "citations": [c for c in out.get("citations", []) if c in ids], "brain": _brain(True),
+                **({"rl": rl} if rl else {})}
     act = "buy" if blend > 0 else "sell" if blend < 0 else "hold"
     side_txt = {"buy": "long", "sell": "short", "hold": "flat"}[act]
-    if mode == "hybrid":
+    if rl:
+        w = rl["weights"]
+        say = (f"Blend {blend:+.2f}: LLM side {rl['llm_side']:+.2f} at {rl['llm_share']:.0%}, then my RL-learned weights "
+               + ", ".join(f"{LABELS[k]} {w[k]:.2f}" for k in w if w[k] > 0.005)
+               + f" on the models and rules; δ {delta:.2f}{' unsettled' if unsettled else ''}. "
+               f"Leaning {side_txt}, conviction {conviction:.2f}." + trader_note(trader))
+        minority = debate.get("minority", "")
+    elif mode == "hybrid":
         say = (f"Blend {blend:+.2f} (debate {llm_score:+.2f}, analysts {analyst_avg:+.2f}, algos {quant.score:+.2f}); "
                f"δ {delta:.2f}{' unsettled' if unsettled else ''}. Leaning {side_txt}, conviction {conviction:.2f}."
                + trader_note(trader))
@@ -347,7 +398,36 @@ async def cos_decide(m: Market, analysts: list[View], quant: View, debate: dict,
         say = f"Algorithms say {quant.score:+.2f}. Leaning {side_txt}, conviction {conviction:.2f}." + trader_note(trader)
         minority = ""
     return {"action": act, "score": blend, "conviction": conviction, "say": say,
-            "rationale": say, "minority_report": minority, "brain": "rules"}
+            "rationale": say, "minority_report": minority, "brain": "rules", **({"rl": rl} if rl else {})}
+
+
+LABELS = {"QUANT_RULES": "QUANT rules", "XGB": "XGBoost", "TECH_RULES": "TECH rules", "LSTM": "LSTM"}
+
+
+def learned_blend(analysts: list[View], quant: View, debate: dict, weights: dict, learned: dict) -> dict | None:
+    """COS's blend with reinforcement-learned weights.
+
+    blend = llm_share * (0.6 * debate + 0.4 * FUND/NEWS average) + (1 - llm_share) * sum_i w_i * s_i
+    where s = (QUANT rules, XGBoost, TECH rules, LSTM) on this bar and w comes from the RL agent
+    (ml/rl.py). A model that is switched off has s = 0 and its weight is shared out among the rest."""
+    tech = next((v for v in analysts if v.agent == "TECH"), None)
+    s = {"QUANT_RULES": quant.model.get("rules_score", quant.score) if quant.model else quant.score,
+         "XGB": (quant.model.get("xgb") or {}).get("score"),
+         "TECH_RULES": (tech.model.get("rules_score", tech.score) if tech.model else tech.score) if tech else None,
+         "LSTM": ((tech.model.get("lstm") or {}).get("score")) if tech else None}
+    w = {k: float(learned.get(k, 0.0)) if s[k] is not None else 0.0 for k in s}
+    tot = sum(w.values())
+    if tot <= 0:
+        return None
+    w = {k: v / tot for k, v in w.items()}
+    algo = sum(w[k] * (s[k] or 0.0) for k in s)
+    others = [v for v in analysts if v.agent != "TECH"]
+    oth = (sum(v.score * v.confidence for v in others) / (sum(v.confidence for v in others) + 1e-9)) if others else 0.0
+    llm_side = 0.6 * debate.get("score", 0.0) + 0.4 * oth
+    share = float(weights.get("llm", 0.5))
+    return {"blend": clip(share * llm_side + (1 - share) * algo), "llm_side": round(llm_side, 4), "llm_share": share,
+            "weights": {k: round(v, 4) for k, v in w.items()}, "inputs": {k: (round(v, 4) if v is not None else None) for k, v in s.items()},
+            "algo_side": round(algo, 4)}
 
 
 # ======================================================================== votes vs consensus

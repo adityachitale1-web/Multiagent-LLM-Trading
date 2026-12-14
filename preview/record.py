@@ -18,6 +18,7 @@ os.environ["NAVTARK_SHARED_ENV"] = "0"          # recording the preview never se
 os.environ["LANGSMITH_TRACING"] = "false"
 os.environ["AGENT_PROVIDER"] = os.environ["COS_PROVIDER"] = "offline"
 os.environ["NAVTARK_DATA_DIR"] = tempfile.mkdtemp()
+os.environ["NAVTARK_MODELS"] = "off"          # the page's JS engine mirrors the rule-based desk; the models are recorded for Oversight (record_oversight.py)
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 from backend import strategy_ai  # noqa: E402

@@ -119,6 +119,33 @@ Everything below is on the **Oversight** tab and in `backend/` as named.
 | **Post-trade journal** | Every closed trade is reviewed when it closes: the thesis (score, conviction, planned entry/stop/target, votes) against the execution, R multiple, and mistake tags with their evidence (overtrading and revenge trades, news slippage, stop slippage, early exit, low conviction, trading against the consensus, no stop). Weekly reviews give win rate, P&L, profit factor, average R and what each mistake cost. | `journal.py`, `/api/journal`, `/api/journal/weekly` |
 | **Latency and cost routing** | Analysts and the BULL/BEAR debate use a fast, low-cost model (`ROUTE_FAST_MODEL`, default `claude-haiku-5-5`); COS's final trade synthesis and macro synthesis use the reasoning model (`ANTHROPIC_MODEL`, default `claude-opus-5-5`). Set `ROUTE_DEEP_AGENTS` to change who gets the big model. Spend by route is in the audit log. | `llm.py`, `config.py`, `/api/routing` |
 
+## Trained models: XGBoost in QUANT, an LSTM for TECH, reinforcement learning for COS
+
+| Model | Agent | What it does | How it is used |
+|---|---|---|---|
+| XGBoost (gradient-boosted trees, `backend/ml/xgb_model.py`) | QUANT | P(next bar closes higher) from 19 indicator features on the last closed bar | Becomes one more strategy row in QUANT's average |
+| LSTM (1 layer x 16 units, NumPy, `backend/ml/lstm.py`) | TECH | P(next bar closes higher) from the last 30 bars (return, range, body, RSI, volume) | 35% of TECH's score; given to the LLM as a forecast in LLM mode |
+| Policy-gradient RL agent (REINFORCE, `backend/ml/rl.py`) | COS | Learns weights on QUANT rules, XGBoost, TECH rules and the LSTM | Replaces the fixed algo/LLM blend inside COS; RISK still sizes every trade |
+
+- **No look-ahead.** Features use bars up to the decision bar only, the label is the next bar, and the data is split by time,
+  never shuffled: the proposal's calendar split (train to 2021, validation 2022-23, test 2024 on) when the history covers it
+  (Kite or Upstox daily bars go back about ten years), otherwise 60/20/20 in time order. XGBoost's tree count and the
+  LSTM's epoch are chosen on validation; the test split is scored once. XGBoost is also re-scored walk-forward over the
+  test period. The RL agent trains on the validation period, where the two models' forecasts are out of sample, and is
+  compared on the test period with the fixed equal-weight blend.
+- **Where they show.** QUANT's and TECH's speech bubbles quote the model forecasts, COS's call names its learned weights,
+  and Oversight → Trained models shows a card per market and timeframe (data, splits, out-of-sample accuracy, AUC,
+  return of trading the sign, top features, the RL weights) with switches per desk. Every model call is in the audit log
+  (kind `model`), and so is every training run (`model_train`).
+- **Training.** A market's models train the first time a desk with them switched on decides on it (2 to 4 seconds per
+  market on demo data), are saved in `data/models/`, and retrain after 6 to 24 hours or when the data source changes.
+  To train ahead of time: `python -m backend.ml.train` (or `--tf 1d --markets GOLD RELIANCE`).
+- **Install.** `pip install xgboost` (in requirements.txt; about 50 MB on Windows). The LSTM and the RL agent need only NumPy.
+- **Switch off.** Per desk in Oversight → Trained models, or `NAVTARK_MODELS=off` in `.env` for new desks; the desk then
+  runs exactly as before (rule-based agents and COS's fixed blend).
+- **Honest limits.** On the demo feed (a synthetic random walk) the models score near 50%, which is the right answer and
+  shows only that the pipeline works. Whether they add anything on real prices is what the Kite/Upstox run measures.
+
 ## Default strategies (from the research)
 
 | Strategy | Evidence |

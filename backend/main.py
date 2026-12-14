@@ -21,6 +21,8 @@ from .fundamentals import get_fundamentals
 from .markets import ASSET_CLASSES, MARKETS, get
 from .news import NEWS
 from .store import STRATEGIES
+from .ml import KINDS as MODEL_KINDS, MODELS
+from .ml import registry as ml_registry
 from .profile import PROFILES, account_kind, owner as profile_owner
 from .kite import KITE, KiteError
 from .upstox import UPSTOX, UpstoxError
@@ -439,6 +441,33 @@ async def desk_graph(name: str):
     return await d.flow()
 
 
+@app.get("/api/models")
+def models_list():
+    """Model cards of every trained model set (XGBoost for QUANT, LSTM for TECH, RL weights for COS)."""
+    return {"models": MODELS.cards(), "kinds": list(MODEL_KINDS),
+            "desks": {n: d.settings.get("models") for n, d in DESKS.items()}}
+
+
+class TrainBody(BaseModel):
+    market: str
+    tf: str = "1h"
+
+
+@app.post("/api/models/train")
+async def models_train(body: TrainBody):
+    """Retrain the three models for one market and timeframe on the history the feed has now."""
+    m = get(body.market)
+    if body.tf not in TIMEFRAMES:
+        _err(ValueError("bad timeframe"))
+    df_all, src = await asyncio.to_thread(FEED.candles, m.id, body.tf)
+    df = df_all.iloc[:-1].reset_index(drop=True)
+    b = await asyncio.to_thread(MODELS.get, m.id, body.tf, df, src, m.asset_class,
+                                list(DESKS["hybrid"].settings["strategies"]), True)
+    if b is None:
+        _err(ValueError(f"only {len(df)} bars of history, need {ml_registry.MIN_BARS}"))
+    return ml_registry.public(b)
+
+
 @app.post("/api/desk/{name}/settings")
 def desk_settings(name: str, body: dict):
     d = DESKS.get(name) or _err(KeyError(name), 404)
@@ -461,6 +490,9 @@ def desk_settings(name: str, body: dict):
         if g.get("event_action", "pause") not in ("pause", "widen", "off"):
             _err(ValueError("event_action must be pause, widen or off"))
         clean["guardrails"] = {**guardrails.settings_of(d.settings), **g}
+    if "models" in clean:
+        m = clean["models"] if isinstance(clean["models"], dict) else {}
+        clean["models"] = {k: bool(m.get(k, (d.settings.get("models") or {}).get(k, False))) for k in MODEL_KINDS}
     audit.record("settings", "you", {"before": {k: d.settings.get(k) for k in clean}, "after": clean}, desk=name)
     d.settings.update(clean)
     d.last_bar.clear()
