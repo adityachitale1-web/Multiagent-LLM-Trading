@@ -10,6 +10,7 @@ UI can label demo data clearly.
 from __future__ import annotations
 
 import hashlib
+import json
 import logging
 import threading
 import time
@@ -19,7 +20,7 @@ import numpy as np
 import pandas as pd
 
 from . import config
-from .markets import MARKETS, Market, get
+from .markets import MARKETS, Market, get, is_open
 from .kite import KITE, KiteAuthError
 from .upstox import UPSTOX, AuthError
 
@@ -106,6 +107,49 @@ class Feed:
         self._demo: dict[tuple[str, str], _DemoSeries] = {}
         self.providers = [p for p in (kite, upstox) if p is not None]      # in order of preference
         self.errors: dict[str, str] = {}      # market id -> last data error
+        self.mode_file = config.DATA_DIR / "data_source.json"
+
+    # -------------------------------------------------------------- live / demo switch
+    def load_saved_source(self) -> None:
+        """Use the data source an admin chose in the app last time (kept across restarts).
+        DATA_SOURCE=demo in the environment (tests, offline development) always wins."""
+        if config.DATA_SOURCE == "demo":
+            return
+        try:
+            src = json.loads(self.mode_file.read_text()).get("source")
+        except Exception:
+            return
+        if src in config.DATA_SOURCES:
+            config.DATA_SOURCE = src
+
+    def set_source(self, source: str) -> None:
+        """Switch between live prices (Upstox, Kite, or whichever is logged in) and demo prices."""
+        source = (source or "").lower()
+        if source not in config.DATA_SOURCES:
+            raise ValueError(f"data source must be one of {list(config.DATA_SOURCES)}")
+        before = self.up
+        config.DATA_SOURCE = source
+        try:
+            self.mode_file.write_text(json.dumps({"source": source, "at": time.time()}))
+        except OSError as e:
+            log.warning("could not save the data source: %s", e)
+        if before is not None and before is not self.up:
+            try:
+                before.stop_stream()
+            except Exception:
+                pass
+        self.clear_cache()
+
+    def sessions(self) -> dict:
+        """Whether each exchange session is trading right now (IST, Monday to Friday, holidays not modelled)."""
+        out = {}
+        for ac, label, hours in (("equities", "NSE stocks and indices", "9:15 AM to 3:30 PM IST"),
+                                 ("forex", "NSE currency futures", "9:00 AM to 5:00 PM IST"),
+                                 ("commodities", "MCX commodities", "9:00 AM to 11:30 PM IST (11:55 PM in winter)")):
+            m = next((x for x in MARKETS if x.asset_class == ac), None)
+            if m is not None:
+                out[ac] = {"label": label, "hours": hours, "open": is_open(m)}
+        return out
 
     # -------------------------------------------------------------- public
     @property
@@ -142,8 +186,7 @@ class Feed:
             df = self._live_bars(p, m, tf)
             if df is not None:
                 src = p.name
-            elif config.DATA_SOURCE == p.name:
-                raise RuntimeError(f"{p.label} data unavailable for {m.id}: {self.errors.get(m.id)}")
+            # otherwise this one market shows demo prices, labelled "demo", and the reason is in self.errors
         if df is None:
             df = self._demo_bars(m, tf)
         with self._lock:

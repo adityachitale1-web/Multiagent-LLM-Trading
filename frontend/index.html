@@ -27,7 +27,10 @@
     </nav>
     <div class="spacer"></div>
     <a class="chip" id="chip-profile" href="#setup" title="Your profile and plan (Setup tab)" hidden></a>
-    <span class="chip" id="chip-data"><span class="dot"></span><span>data</span></span>
+    <div class="seg datasw" id="datasw" title="Market data: live prices from Upstox (or Kite), or demo prices">
+      <button data-m="live">● Live</button><button data-m="demo">Demo</button>
+    </div>
+    <span class="chip" id="chip-data" style="cursor:pointer"><span class="dot"></span><span>data</span></span>
     <span class="chip" id="chip-brain" title="Which model the agents use">🧠 <span>brains</span></span>
     <span class="chip paper">PAPER MONEY</span>
     <div class="balance-box"><small>Manual paper balance</small><b class="mono" id="top-balance">—</b></div>
@@ -36,7 +39,7 @@
   <footer>
     <span>Paper trading only. Nothing here is investment advice; no real orders are ever sent.</span>
     <span class="spacer"></span>
-    <span>Prices: Kite or Upstox (NSE, MCX, NSE currency) · News: Google News RSS</span>
+    <span>Prices: Upstox or Kite when live, demo otherwise (NSE, MCX, NSE currency) · News: Google News RSS</span>
     <a href="https://www.tradingview.com/lightweight-charts/" target="_blank" rel="noopener">Charts by TradingView Lightweight Charts™</a>
   </footer>
   <script type="module" src="/static/js/app.js"></script>

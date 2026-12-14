@@ -54,6 +54,7 @@ ADMINS = {
 ADMIN_ONLY = [
     ("GET", r"/api/(kite|upstox)/login(_url)?"),           # connect live data (the broker login)
     ("POST", r"/api/(kite|upstox)/(logout|finish)"),
+    ("POST", r"/api/data/source"),                          # switch between live and demo prices
     ("POST", r"/api/providers"),                            # which model the agents use
     ("POST", r"/api/account/[^/]+/reset"),                  # wipe a paper account
     ("POST", r"/api/account/(?!manual$)[^/]+/close-all"),   # the desks' own positions

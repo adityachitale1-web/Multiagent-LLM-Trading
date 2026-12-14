@@ -379,3 +379,22 @@ body:not(.is-admin) .admin-only { display: none !important; }
 body.signed-out > header, body.signed-out > main, body.signed-out > footer { display: none !important; }
 .nav a { white-space: nowrap; }
 .user-menu .who small { white-space: nowrap; }
+
+/* Live / Demo data control (datasource.js) */
+.seg { display: inline-flex; border: 1px solid var(--line2); border-radius: 999px; overflow: hidden; background: var(--panel); }
+.seg button { border: 0; background: transparent; color: var(--muted); padding: 5px 12px; font-size: 11.5px; font-weight: 700; cursor: pointer; }
+.seg button.on { background: var(--panel2); color: var(--text, #fff); }
+.seg button:disabled { cursor: not-allowed; opacity: .6; }
+.datasw.is-live button[data-m="live"].on { color: var(--up); background: #0c2a22; }
+.datasw:not(.is-live) button[data-m="demo"].on { color: var(--warn); background: #2a1d08; }
+.chip.waiting { color: #ffd479; border-color: #5a4a1d; }
+.ds-modal { width: min(640px, 94vw); }
+.ds-row { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin: 4px 0; }
+.ds-row .spacer { flex: 1; }
+.ds-small { font-size: 12px; }
+.ds-card { border: 1px solid var(--line); border-radius: 12px; padding: 10px 12px; margin-top: 10px; background: var(--bg); }
+.ds-card.using { border-color: #1f7a5f; }
+.ds-now { padding: 9px 12px; border-radius: 10px; border: 1px solid #4a3d12; background: #1d1808; color: #f1d38a; font-size: 13px; }
+.ds-now.live { border-color: #1f7a5f; background: #0c2a22; color: #9ff3d4; }
+.ds-help { margin-top: 8px; font-size: 12.5px; } .ds-help summary { cursor: pointer; color: var(--accent); } .ds-help ol { padding-left: 18px; }
+.ds-row .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--up); box-shadow: 0 0 6px var(--up); } .ds-row .dot.off { background: var(--dim, #666); box-shadow: none; }
