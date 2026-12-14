@@ -35,7 +35,8 @@ from . import tracing  # noqa: F401  (first: reads .env before langgraph looks f
 from langgraph.checkpoint.memory import InMemorySaver  # noqa: E402
 from langgraph.graph import END, START, StateGraph  # noqa: E402
 
-from . import agents, indicators, risk  # noqa: E402
+from . import agents, audit, guardrails, indicators, knowledge, risk  # noqa: E402
+from .econ_calendar import CALENDAR  # noqa: E402
 from .broker import BROKER, BrokerError
 from .feed import FEED, TIMEFRAMES
 from .fundamentals import get_fundamentals
@@ -246,9 +247,14 @@ def build(desk, checkpointer="memory"):
     # ---------------------------------------------------------------- COS
     async def cos(s: CycleState) -> dict:
         desk.state("COS", "working", "", "deciding")
-        call = await agents.cos_decide(work(s)["m"], views(s), view(s["quant"]), s.get("debate") or dict(NO_DEBATE),
+        m = work(s)["m"]
+        near = [e for e in CALENDAR.events(time.time() - 3600, time.time() + 2 * 86400) if m.id in e["markets"]]
+        kb = await asyncio.to_thread(knowledge.evidence_for, m, near)
+        call = await agents.cos_decide(m, views(s), view(s["quant"]), s.get("debate") or dict(NO_DEBATE),
                                        desk.settings["weights"], s.get("position"), desk.name,
-                                       trader=[r for r in s["strategies"] if r.get("yours")])
+                                       trader=[r for r in s["strategies"] if r.get("yours")], knowledge=kb)
+        call["knowledge"] = [{k: v for k, v in x.items() if k != "text"} for x in kb]
+        call["events_ahead"] = [{"title": e["title"], "time": e["time"], "currency": e["currency"]} for e in near[:3]]
         desk.state("COS", "done", call["action"].upper(), call["say"][:80])
         await desk.say("COS", call["say"], to="RISK", kind="decision")
         return json_safe({"call": call, "path": ["cos"]})
@@ -277,8 +283,19 @@ def build(desk, checkpointer="memory"):
                            to="COS", kind="risk")
             desk.state("RISK", "done", "PASS", "no trade")
             return done({"type": "no_trade", "reason": "below entry threshold"})
+        desk.state("RISK", "working", "", "guardrails")
+        guard = await asyncio.to_thread(guardrails.check_entry, st, m.id, acct, desk.decisions, None, "RISK", direction)
+        if not guard.allowed:
+            desk.state("RISK", "done", "BLOCKED", guard.reason[:80])
+            await desk.say("RISK", f"Guardrail: {guard.reason}. No new trade.", to="COS", kind="risk")
+            return done({"type": "guardrail", "reason": guard.reason, "guardrails": guard.to_dict()})
+        if guard.size_mult < 1 or guard.stop_widen > 1:
+            await desk.say("RISK", "; ".join(d for n, ok, d in guard.checks if n in ("Correlated exposure", "Economic calendar")
+                                             and ("halved" in d or "widened" in d)) + ".", to="COS", kind="risk")
         desk.state("RISK", "working", "", "sizing")
-        dec = risk.evaluate(acct, m.id, direction, call["conviction"], s["snapshot"]["atr14"], price, {**st, "timeframe": st["timeframe"]})
+        dec = risk.evaluate(acct, m.id, direction, call["conviction"] * guard.size_mult, s["snapshot"]["atr14"], price,
+                            {**st, "timeframe": st["timeframe"], "_stop_widen": guard.stop_widen})
+        dec.checks = guard.checks + dec.checks
         desk.state("RISK", "done", dec.verdict.upper(), "; ".join(dec.reasons)[:80])
         if dec.verdict == "veto":
             await desk.say("RISK", "No. " + " ".join(dec.reasons), to="COS", kind="risk")
@@ -291,7 +308,33 @@ def build(desk, checkpointer="memory"):
         return json_safe({"order": {**dec.to_dict(), "direction": direction}, "path": ["risk"]})
 
     def after_risk(s: CycleState) -> str:
-        return "exec" if s.get("order") and not s.get("outcome") else "record"
+        if s.get("order") and not s.get("outcome"):
+            return "copilot" if desk.settings.get("mode") == "copilot" else "exec"
+        return "record"
+
+    def thesis(s: CycleState) -> dict:
+        """What the desk expected when it decided: kept with the position for the post-trade journal."""
+        call, order = s["call"], s.get("order") or {}
+        return {"decision": f"{s['market']}-{s['bar_time']}-{desk.name}", "say": call.get("say", ""),
+                "score": call.get("score"), "conviction": call.get("conviction"), "price": s["price"],
+                "stop": order.get("stop"), "take_profit": order.get("take_profit"), "tf": s["tf"],
+                "votes": agents.votes(s), "bar_time": s["bar_time"], "knowledge": call.get("knowledge", []),
+                "citations": call.get("citations", [])}
+
+    async def copilot(s: CycleState) -> dict:
+        """Co-pilot mode: RISK's approved order becomes a trade card. Nothing is sent to the broker
+        until the trader presses Execute (POST /api/desk/{name}/cards/{id}/execute)."""
+        m, order = work(s)["m"], s["order"]
+        card = desk.add_card({"market": s["market"], "name": m.name, "side": "buy" if order["direction"] > 0 else "sell",
+                              "qty": order["qty"], "leverage": order["leverage"], "stop": order["stop"],
+                              "take_profit": order["take_profit"], "price": s["price"], "decimals": m.decimals,
+                              "risk": {k: v for k, v in order.items() if k != "direction"}, "thesis": thesis(s),
+                              "minority_report": s["call"].get("minority_report", "")})
+        desk.state("EXEC", "idle", "CARD", "waiting for you")
+        await desk.say("COS", f"Trade card ready: {card['side']} {card['qty']:g} {m.id} near {s['price']:,.{m.decimals}f}. "
+                              "Co-pilot mode: it waits for your click.", to="ALL", kind="decision")
+        return json_safe({"outcome": {"type": "card", "card_id": card["id"], "side": card["side"], "qty": card["qty"],
+                                      "risk": card["risk"]}, "path": ["copilot"]})
 
     async def exec_node(s: CycleState) -> dict:
         """EXEC: fill the approved order in TWAP slices and report slippage against the arrival price."""
@@ -308,7 +351,8 @@ def build(desk, checkpointer="memory"):
             try:
                 r = await asyncio.to_thread(BROKER.market_order, desk.name, m.id, "buy" if direction > 0 else "sell", q,
                                             order["leverage"], order["stop"], order["take_profit"],
-                                            "COS" if hybrid else "QUANT", call["say"][:120], st["timeframe"])
+                                            "COS" if hybrid else "QUANT", call["say"][:120], st["timeframe"],
+                                            ref=f"{s['market']}-{s['bar_time']}-{desk.name}", thesis=thesis(s))
             except BrokerError as e:
                 await desk.say("EXEC", f"Slice {i + 1} rejected: {e}", to="RISK", kind="exec")
                 break
@@ -337,8 +381,11 @@ def build(desk, checkpointer="memory"):
                "bar_time": s["bar_time"], "time": int(time.time()), "price": s["price"], "source": s["source"],
                "action": call["action"], "score": call["score"], "conviction": call["conviction"],
                "cos_say": call["say"], "minority_report": call.get("minority_report", ""),
+               "knowledge": call.get("knowledge", []), "citations": call.get("citations", []),
+               "events_ahead": call.get("events_ahead", []),
                "analysts": ordered(s), "quant": s["quant"], "strategies": s["strategies"],
-               "debate": debate, "debate_transcript": s.get("transcript", []),
+               "debate": debate, "debate_transcript": s.get("transcript", []), "votes": agents.votes(s),
+               "cycle": audit.CYCLE.get(),
                "outcome": s["outcome"], "snapshot": s["snapshot"], "path": s["path"] + ["record"],
                "chart": [{"time": int(t), "open": o, "high": h, "low": lo, "close": c} for t, o, h, lo, c in
                          work(s)["df_all"][["time", "open", "high", "low", "close"]].tail(80).itertuples(index=False)]}
@@ -348,6 +395,31 @@ def build(desk, checkpointer="memory"):
         desk.save()
         desk.emit({"type": "decision", "decision": rec})
         return {"record": rec, "path": ["record"]}
+
+    # ---------------------------------------------------------------- audit: every node's state update
+    def logged(name, fn):
+        actor = {"frame": "COS", "quant": "QUANT", "fund": "FUND", "tech": "TECH", "news": "NEWS", "reports": "DESK",
+                 "openings": "BULL+BEAR", "debate_round": "BULL+BEAR+COS", "synthesis": "COS", "cos": "COS",
+                 "risk": "RISK", "exec": "EXEC", "record": "DESK", "approval": "HUMAN"}.get(name, name.upper())
+
+        async def node(s: CycleState) -> dict:
+            t0 = time.perf_counter()
+            out = await fn(s)
+            upd = {k: v for k, v in (out or {}).items() if k not in ("path", "record")}
+            if name == "record" and out.get("record"):
+                upd = {"decision_id": out["record"]["id"], "action": out["record"]["action"], "outcome": out["record"]["outcome"]}
+            audit.record("node", actor, {"node": name, "market": s.get("market"), "update": upd,
+                                         "ms": round((time.perf_counter() - t0) * 1000, 1)})
+            return out
+        node.__name__ = name
+        return node
+
+    frame, quant, reports, cos, risk_node, exec_node, record, copilot = (logged(n, f) for n, f in (
+        ("frame", frame), ("quant", quant), ("reports", reports), ("cos", cos), ("risk", risk_node),
+        ("exec", exec_node), ("record", record), ("copilot", copilot)))
+    fund, tech, news, openings, debate_round, synthesis = (logged(n, f) for n, f in (
+        ("fund", fund), ("tech", tech), ("news", news), ("openings", openings), ("debate_round", debate_round),
+        ("synthesis", synthesis)))
 
     # ---------------------------------------------------------------- wiring
     g = StateGraph(CycleState, input_schema=CycleInput)
@@ -374,8 +446,10 @@ def build(desk, checkpointer="memory"):
         g.add_edge("quant", "reports")
         g.add_edge("reports", "cos")
     g.add_edge("cos", "risk")
-    g.add_conditional_edges("risk", after_risk, ["exec", "record"])
+    g.add_node("copilot", copilot)
+    g.add_conditional_edges("risk", after_risk, ["exec", "copilot", "record"])
     g.add_edge("exec", "record")
+    g.add_edge("copilot", "record")
     g.add_edge("record", END)
     return g.compile(checkpointer=InMemorySaver() if checkpointer == "memory" else checkpointer)
 

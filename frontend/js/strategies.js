@@ -12,6 +12,13 @@ const SOURCE = { default: "default · research", words: "written from your words
 // what makes two strategies trade differently (the backend's same_logic)
 const LOGIC = ["builtin", "long_entry", "long_exit", "short_entry", "short_exit", "params", "direction", "stop_atr", "take_profit_r", "vol_guard", "cooldown"];
 const periodsFor = (tf) => (tf === "1d" ? [[365, "1 year"], [1095, "3 years"], [0, "All"]] : [[7, "7 days"], [30, "30 days"], [90, "90 days"], [0, "All"]]);
+// the "best for" labels (backend/strategies.py _fit) in words, and the filters over the strategy list
+const STYLE = { trend: "Trend", reversion: "Mean reversion", breakout: "Breakout" };
+const RISK = { calm: "calm", normal: "medium risk", wild: "high risk" };
+const fitTags = (f) => (f && f.style ? [STYLE[f.style], (f.horizons || []).join(" / "), RISK[f.risk], f.tf, f.evidence ? "research-backed" : ""].filter(Boolean) : []);
+const FILTERS = [["all", "All"], ["trend", "Trend"], ["reversion", "Mean reversion"], ["breakout", "Breakout"], ["intraday", "Intraday"], ["mine", "Mine"]];
+const passes = (s, k) => k === "all" || (k === "mine" ? s.source !== "default" : k === "intraday" ? (s.fit?.horizons || []).includes("intraday") : s.fit?.style === k);
+const CLOCK = ["last_entry", "flat_at"];   // settings that are a time of day in India, HHMM
 const trim = (v) => String(Math.round(Number(v) * 1000) / 1000);
 // a rule with its settings filled in: rsi({rsi_n}) < {rsi_lo}  ->  rsi(14) < 30
 const filled = (rule, params) => String(rule || "").replace(/\{(\w+)\}/g, (all, k) => (params[k] == null ? all : trim(params[k])));
@@ -24,33 +31,40 @@ function modal(html, wide = false) {
 }
 
 // A minus / value / plus control. `set` receives the clamped number.
-function stepper(el, { min, max, step, value, unit = "" }, set) {
-  const dec = Math.max(0, (String(step).split(".")[1] || "").length);
-  const clamp = (v) => Math.min(max, Math.max(min, Math.round(v / step) * step));
+// With `clock` the value is a time of day written HHMM (1430 = 2:30 PM) and `step` is in minutes.
+function stepper(el, { min, max, step, value, unit = "", clock = false }, set) {
+  const dec = clock ? 0 : Math.max(0, (String(step).split(".")[1] || "").length);
+  const mins = (v) => Math.floor(v / 100) * 60 + Math.min(59, v % 100), hhmm = (m) => Math.floor(m / 60) * 100 + (m % 60);
+  const clamp = clock ? (v) => hhmm(Math.min(mins(max), Math.max(mins(min), Math.round(mins(v) / step) * step)))
+    : (v) => Math.min(max, Math.max(min, Math.round(v / step) * step));
   const show = (v) => (dec ? Number(v).toFixed(dec).replace(/\.?0+$/, "") : String(Math.round(v)));
   el.innerHTML = `<button type="button" class="st-b" data-d="-1" aria-label="less">−</button><input inputmode="decimal" value="${show(value)}">${unit ? `<span class="st-u">${esc(unit)}</span>` : ""}<button type="button" class="st-b" data-d="1" aria-label="more">+</button>`;
   const box = $("input", el);
   let cur = Number(value);
   const put = (v) => { cur = clamp(Number.isFinite(v) ? v : cur); box.value = show(cur); set(Number(show(cur))); };
-  $$(".st-b", el).forEach((b) => (b.onclick = () => put(cur + Number(b.dataset.d) * step)));
+  $$(".st-b", el).forEach((b) => (b.onclick = () => put(clock ? hhmm(mins(cur) + Number(b.dataset.d) * step) : cur + Number(b.dataset.d) * step)));
   box.onchange = () => put(parseFloat(box.value));
 }
 
 export async function renderStrategies(view, arg) {
   let data = await api("/api/strategies");
   let selId = data.strategies[0]?.id;
-  let form = null;
+  let form = null, filter = "all";
 
   view.innerHTML = `<div class="slib">
     <div class="panel"><div class="panel-h">My strategies <span class="sub" id="scount"></span><span style="flex:1"></span><button class="btn primary small" id="newbtn">+ New strategy</button></div>
-      <div class="panel-b" id="slist"></div></div>
+      <div class="panel-b"><div class="sfilter" id="sfilter"></div><div id="slist"></div></div></div>
     <div class="panel"><div class="panel-b" id="sdetail"></div></div></div>`;
 
   function drawList() {
-    $("#scount").textContent = `${data.strategies.length}`;
-    $("#slist").innerHTML = data.strategies.map((s) => `<div class="scard ${s.id === selId ? "sel" : ""}" data-id="${s.id}">
+    const shown = data.strategies.filter((s) => passes(s, filter));
+    $("#scount").textContent = shown.length === data.strategies.length ? `${data.strategies.length}` : `${shown.length} of ${data.strategies.length}`;
+    $("#sfilter").innerHTML = FILTERS.map(([k, t]) => `<button type="button" class="${k === filter ? "on" : ""}" data-f="${k}">${t}</button>`).join("");
+    $$("#sfilter button").forEach((b) => (b.onclick = () => { filter = b.dataset.f; drawList(); }));
+    $("#slist").innerHTML = shown.map((s) => `<div class="scard ${s.id === selId ? "sel" : ""}" data-id="${s.id}">
       <b>${esc(s.name)}</b><span class="badge">${SOURCE[s.source] || SOURCE.rules}</span>${(profile().profile?.plan?.strategies || []).includes(s.id) ? `<span class="badge rec">recommended for you</span>` : ""}
       <small>${esc(s.description || "")}</small>
+      ${fitTags(s.fit).length ? `<small class="sfit">${fitTags(s.fit).map(esc).join(" · ")}</small>` : ""}
       ${s.last_backtest?.summary ? `<small>Last test ${s.last_backtest.summary.market} ${s.last_backtest.summary.tf}: ${s.last_backtest.summary.trades ? `Sharpe <b class="${cls(s.last_backtest.summary.sharpe)}">${num(s.last_backtest.summary.sharpe)}</b>, return ${pct(s.last_backtest.summary.total_return_pct, 1)}, ${s.last_backtest.summary.trades} trades` : `<b class="down">no trades</b>`}</small>` : ""}
     </div>`).join("");
     $$(".scard").forEach((c) => (c.onclick = () => { selId = c.dataset.id; drawList(); drawDetail(); }));
@@ -129,7 +143,7 @@ export async function renderStrategies(view, arg) {
       const name = st.type || (st.builtin ? saved?.name || st.builtin : "Your own rules");
       const line = tpl?.description || (st.builtin || st.type === "Read from your words" ? st.description : "") || "";
       q(".sf-type").innerHTML = `<div class="sf-row"><span><span class="muted">Type</span> <b>${esc(name)}</b></span><a class="sf-change">Change</a></div>
-        ${line ? `<div class="sf-help">${esc(line)}</div>` : ""}${st.citation ? `<div class="sf-help">Evidence: ${esc(st.citation)}</div>` : ""}
+        ${line ? `<div class="sf-help">${esc(line)}</div>` : ""}${st.citation ? `<div class="sf-help">Evidence: ${esc(st.citation)}</div>` : ""}${saved?.fit?.why ? `<div class="sf-help">Best for: ${esc(saved.fit.why)} (${esc(fitTags(saved.fit).join(", "))}).</div>` : ""}
         ${(o.userText || saved?.user_text) ? `<details class="sf-help"><summary>Your words</summary>“${esc(o.userText || saved.user_text)}”</details>` : ""}`;
       q(".sf-change").onclick = () => pickType((t) => {
         Object.assign(st, { type: t.name, description: t.description || "", builtin: null, citation: "", params: copy(t.params), param_space: copy(t.param_space || {}) });
@@ -142,6 +156,7 @@ export async function renderStrategies(view, arg) {
     // ---- settings: one stepper per tunable number
     function rangeOf(k) {
       const v = Number(st.params[k]), sp = st.param_space[k];
+      if (CLOCK.includes(k)) return { min: 915, max: 1530, step: 15, clock: true };
       const r = sp ? { min: Number(sp[0]), max: Number(sp[1]), step: Number(sp[2]) || 1 }
         : Number.isInteger(v) ? { min: 1, max: Math.max(50, v * 5), step: 1 } : { min: 0, max: Math.max(10, v * 5), step: 0.25 };
       return { min: Math.min(r.min, v), max: Math.max(r.max, v), step: r.step };

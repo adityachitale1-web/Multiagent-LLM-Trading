@@ -12,6 +12,9 @@ export const state = { markets: [], byId: {}, status: {} };
 const routes = { setup: renderSetup, trade: renderTrade, desk: renderDesk, strategies: renderStrategies, results: renderResults };
 let cleanup = null;
 
+// Oversight: traceability, guardrails and execution controls (loaded when first opened)
+routes.oversight = (view, arg) => import("./oversight.js").then((m) => m.renderOversight(view, arg));
+
 async function route() {
   // no page named: a user who has not taken the goals quiz starts on Setup, others on their profile's home page
   const quizDone = Object.keys(profile().profile?.answers || {}).length > 0;

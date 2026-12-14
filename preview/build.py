@@ -26,6 +26,7 @@ def main():
     out.mkdir(parents=True, exist_ok=True)
     if record:
         subprocess.run([sys.executable, str(ROOT / "preview" / "record.py"), str(out / "data.json")], check=True)
+        subprocess.run([sys.executable, str(ROOT / "preview" / "record_oversight.py"), str(out / "data_oversight.json")], check=True)
     for sub in ("css", "js"):
         if (out / sub).exists():
             shutil.rmtree(out / sub)
