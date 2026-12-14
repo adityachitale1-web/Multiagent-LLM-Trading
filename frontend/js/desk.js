@@ -310,6 +310,12 @@ ${mode === "hybrid" ? `  weights θ        ${n(`LLM ${s.weights.llm} · algo ${s
   }
 
   // ------------------------------------------------------------ controls
+  // With sign-in on, only admins run the shared desks (start, pause, stop, run now, setup): say so where
+  // the buttons would be, instead of leaving them missing without a word.
+  if (state.user && state.user.role !== "admin") {
+    $("#dk-setup").hidden = true;
+    $("#dk-start").before(h(`<span class="dk-adminnote" title="The desks are shared by every user">🔒 Desk controls (Start, Pause, Stop, Run now, Setup) are reserved for the administrators: Aditya, Geetanjali and Karan. You can follow every decision live here.</span>`));
+  }
   // what the profile does not include (see profile.js)
   if (!can("algo_desk")) $('#modetabs button[data-m="algo"]').hidden = true;
   if (!can("decision_graph")) $("#dk-flow").hidden = true;
