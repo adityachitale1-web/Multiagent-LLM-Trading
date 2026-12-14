@@ -138,7 +138,8 @@ def corr_pair(a: str, b: str, tf: str = "1d", window: int = 20):
 def desk_votes(name: str, limit: int = 20):
     d = _desk(name)
     return {"decisions": [{"id": r["id"], "market": r["market"], "time": r["time"], "action": r["action"],
-                           "outcome": (r.get("outcome") or {}).get("type"), "votes": r.get("votes")}
+                           "outcome": (r.get("outcome") or {}).get("type"), "votes": r.get("votes"),
+                           "knowledge": r.get("knowledge", []), "citations": r.get("citations", [])}
                           for r in list(d.decisions)[::-1][:limit] if r.get("votes")]}
 
 
@@ -196,3 +197,33 @@ def routing():
             "why": "High-frequency monitoring and parsing (analysts, the debate) go to the fast, low-cost model; "
                    "final trade synthesis (COS) and macro synthesis go to the larger reasoning model.",
             "spend": audit.LOG.stats()}
+
+
+# ------------------------------------------------------------------ knowledge base (RAG)
+@router.get("/api/knowledge")
+def kb_list():
+    from .knowledge import KB
+    return {**KB.summary(), "passages": [{k: v for k, v in p.items()} for p in KB.passages]}
+
+
+@router.get("/api/knowledge/search")
+def kb_search(q: str, k: int = 5, kind: str | None = None):
+    from .knowledge import KB
+    return {"query": q, "hits": KB.search(q, max(1, min(k, 20)), [kind] if kind else None)}
+
+
+@router.post("/api/knowledge")
+def kb_add(body: dict):
+    from .knowledge import KB
+    try:
+        return KB.add(body.get("title", ""), body.get("text", ""), body.get("kind", "note"), body.get("source", ""))
+    except ValueError as e:
+        raise HTTPException(400, str(e))
+
+
+@router.delete("/api/knowledge/{pid}")
+def kb_delete(pid: str):
+    from .knowledge import KB
+    if not KB.delete(pid):
+        raise HTTPException(404, "only passages added in the app can be deleted here")
+    return {"deleted": pid}

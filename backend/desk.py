@@ -207,6 +207,10 @@ class Desk:
         now = time.time()
         card = _json_safe({"id": uuid.uuid4().hex[:10], "desk": self.name, "status": "pending", "created": now,
                            "expires": now + 60 * float(self.settings.get("card_ttl_min", 30)), "cycle": audit.CYCLE.get(), **card})
+        for old in self.cards:          # a newer card for the same market replaces one still waiting
+            if old["status"] == "pending" and old["market"] == card["market"]:
+                old.update(status="superseded", closed=now)
+                audit.record("human", "DESK", {"event": "card_superseded", "card_id": old["id"], "by": card["id"]})
         self.cards.append(card)
         self.cards = self.cards[-100:]
         audit.record("human", "COS", {"event": "card_created", "card": card})

@@ -35,7 +35,8 @@ from . import tracing  # noqa: F401  (first: reads .env before langgraph looks f
 from langgraph.checkpoint.memory import InMemorySaver  # noqa: E402
 from langgraph.graph import END, START, StateGraph  # noqa: E402
 
-from . import agents, audit, guardrails, indicators, risk  # noqa: E402
+from . import agents, audit, guardrails, indicators, knowledge, risk  # noqa: E402
+from .econ_calendar import CALENDAR  # noqa: E402
 from .broker import BROKER, BrokerError
 from .feed import FEED, TIMEFRAMES
 from .fundamentals import get_fundamentals
@@ -246,9 +247,14 @@ def build(desk, checkpointer="memory"):
     # ---------------------------------------------------------------- COS
     async def cos(s: CycleState) -> dict:
         desk.state("COS", "working", "", "deciding")
-        call = await agents.cos_decide(work(s)["m"], views(s), view(s["quant"]), s.get("debate") or dict(NO_DEBATE),
+        m = work(s)["m"]
+        near = [e for e in CALENDAR.events(time.time() - 3600, time.time() + 2 * 86400) if m.id in e["markets"]]
+        kb = await asyncio.to_thread(knowledge.evidence_for, m, near)
+        call = await agents.cos_decide(m, views(s), view(s["quant"]), s.get("debate") or dict(NO_DEBATE),
                                        desk.settings["weights"], s.get("position"), desk.name,
-                                       trader=[r for r in s["strategies"] if r.get("yours")])
+                                       trader=[r for r in s["strategies"] if r.get("yours")], knowledge=kb)
+        call["knowledge"] = [{k: v for k, v in x.items() if k != "text"} for x in kb]
+        call["events_ahead"] = [{"title": e["title"], "time": e["time"], "currency": e["currency"]} for e in near[:3]]
         desk.state("COS", "done", call["action"].upper(), call["say"][:80])
         await desk.say("COS", call["say"], to="RISK", kind="decision")
         return json_safe({"call": call, "path": ["cos"]})
@@ -312,7 +318,8 @@ def build(desk, checkpointer="memory"):
         return {"decision": f"{s['market']}-{s['bar_time']}-{desk.name}", "say": call.get("say", ""),
                 "score": call.get("score"), "conviction": call.get("conviction"), "price": s["price"],
                 "stop": order.get("stop"), "take_profit": order.get("take_profit"), "tf": s["tf"],
-                "votes": agents.votes(s), "bar_time": s["bar_time"]}
+                "votes": agents.votes(s), "bar_time": s["bar_time"], "knowledge": call.get("knowledge", []),
+                "citations": call.get("citations", [])}
 
     async def copilot(s: CycleState) -> dict:
         """Co-pilot mode: RISK's approved order becomes a trade card. Nothing is sent to the broker
@@ -374,6 +381,8 @@ def build(desk, checkpointer="memory"):
                "bar_time": s["bar_time"], "time": int(time.time()), "price": s["price"], "source": s["source"],
                "action": call["action"], "score": call["score"], "conviction": call["conviction"],
                "cos_say": call["say"], "minority_report": call.get("minority_report", ""),
+               "knowledge": call.get("knowledge", []), "citations": call.get("citations", []),
+               "events_ahead": call.get("events_ahead", []),
                "analysts": ordered(s), "quant": s["quant"], "strategies": s["strategies"],
                "debate": debate, "debate_transcript": s.get("transcript", []), "votes": agents.votes(s),
                "cycle": audit.CYCLE.get(),

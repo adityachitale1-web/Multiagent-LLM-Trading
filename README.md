@@ -101,6 +101,23 @@ LangGraph only does the sequencing. The agents' reasoning (`agents.py`), the rul
 limits and the paper broker are plain Python, and the model calls go straight to Claude or Ollama
 (`llm.py`), not through LangChain model wrappers.
 
+## Traceability, guardrails and execution controls (Oversight page)
+
+Everything below is on the **Oversight** tab and in `backend/` as named.
+
+| What | How it works | Where |
+|---|---|---|
+| **Audit log** | Every prompt and model answer (with model, tokens, latency, cost), every verified-math call, every LangGraph node's state update, every guardrail check, every broker request and response, every human click and every settings change is appended to `data/audit/audit.jsonl`. Each line stores the hash of the line before it, so editing, deleting or reordering any past line is detected by **Verify**. One decision can be pulled out whole ("Trace one decision"). | `audit.py`, `GET /api/audit`, `/api/audit/verify`, `/api/audit/cycle/{id}` |
+| **Deterministic math** | Position size, stop, target, margin, pip value and P&L come only from the functions in `finmath.py`, each logged with its inputs, output and a fingerprint of its code. The LLM schemas have no field for a size or a price level, and any such field a model sends anyway is dropped and logged. | `finmath.py`, `risk.py`, `POST /api/math/{name}` |
+| **Co-pilot mode** | The desk decides as usual, but RISK's approved order becomes a trade card (side, size, stop, target, risk at the stop, each agent's vote, the evidence COS saw). Nothing reaches the paper broker until you press **Execute**, when the card is checked again against your guardrails and the live price. A newer card for the same market replaces a waiting one; cards expire after 30 minutes. In LangGraph this is the `copilot` node after `risk`. | `graph.py`, `desk.py`, `/api/desk/{name}/cards` |
+| **Autonomous mode guardrails** | Before any new entry: allowed tickers/pairs, a session window in IST, max new trades per day, max daily loss, the economic calendar, and a correlated-exposure check. Exits are never blocked. RISK's own limits still apply. | `guardrails.py`, Desk settings `mode` and `guardrails` |
+| **Economic calendar** | High-impact releases (FOMC, US CPI, NFP, RBI MPC, India CPI) from the official schedules, merged with an automatic weekly feed (`ECON_CALENDAR_URL`, Forex Factory export) when it is reachable. Around a release the desk pauses new entries in the affected markets (or trades with a wider stop and half size) and widens the stops it already holds there. | `econ_calendar.py`, `/api/calendar` |
+| **Cross-asset correlation** | Rolling correlations of log returns for macro pairs (crude vs Reliance, crude vs the rupee, the rupee vs Nifty, gold vs the dollar, USDJPY vs gold and more), a matrix of the desk's markets, and a z-score that flags a broken relationship. RISK halves a trade that repeats an open bet. Bond yields are not sold by Kite or Upstox, so pairs against US 10Y are not available. | `correlation.py`, `/api/correlation/*` |
+| **Knowledge base (RAG)** | A local vector index (TF-IDF, cosine similarity) of market playbooks and central bank history (`knowledge/*.md`), filings and notes you add in the app, and your own strategies' words. Before every COS decision the closest passages are retrieved, given to COS with ids to cite, saved with the decision and logged with their scores. | `knowledge.py`, `knowledge/`, `/api/knowledge` |
+| **Agent votes vs consensus** | Each decision records every agent's vote (BUY/SELL/HOLD from its own score), the confidence-weighted consensus, COS's call, the agreement rate and who dissented, shown as a live feed. | `agents.votes`, `/api/desk/{name}/votes` |
+| **Post-trade journal** | Every closed trade is reviewed when it closes: the thesis (score, conviction, planned entry/stop/target, votes) against the execution, R multiple, and mistake tags with their evidence (overtrading and revenge trades, news slippage, stop slippage, early exit, low conviction, trading against the consensus, no stop). Weekly reviews give win rate, P&L, profit factor, average R and what each mistake cost. | `journal.py`, `/api/journal`, `/api/journal/weekly` |
+| **Latency and cost routing** | Analysts and the BULL/BEAR debate use a fast, low-cost model (`ROUTE_FAST_MODEL`, default `claude-haiku-5-5`); COS's final trade synthesis and macro synthesis use the reasoning model (`ANTHROPIC_MODEL`, default `claude-opus-5-5`). Set `ROUTE_DEEP_AGENTS` to change who gets the big model. Spend by route is in the audit log. | `llm.py`, `config.py`, `/api/routing` |
+
 ## Default strategies (from the research)
 
 | Strategy | Evidence |

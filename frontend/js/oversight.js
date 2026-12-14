@@ -1,4 +1,4 @@
-import { api, $, $$, h, esc, inr, num, signed, cls, timeStr, toast, onLive } from "./ui.js";
+import { api, $, $$, h, esc, inr, num, signed, cls, timeStr, toast, onLive, isPreview } from "./ui.js";
 import { state } from "./app.js";
 
 // Oversight: how the desks decide and what stops them. Co-pilot trade cards and guardrails, the
@@ -29,14 +29,18 @@ pre.json{white-space:pre-wrap;word-break:break-word;font-size:11px;max-height:60
 
 const left = (ts) => { const m = Math.round((ts - Date.now() / 1000) / 60); return m > 0 ? `expires in ${m} min` : "expired"; };
 const TABS = [["exec", "Execution & guardrails"], ["votes", "Agent votes"], ["audit", "Audit log"], ["journal", "Journal"],
-  ["macro", "Calendar & correlations"], ["routing", "Model routing"]];
+  ["macro", "Calendar & correlations"], ["knowledge", "Knowledge base"], ["routing", "Model routing"]];
 
 export async function renderOversight(view, arg) {
   if (!$("#ov-css")) document.head.appendChild(h(`<style id="ov-css">${CSS}</style>`));
   const tab = TABS.some(([k]) => k === arg) ? arg : "exec";
   view.innerHTML = `<div class="ov-tabs">${TABS.map(([k, t]) => `<a class="btn ${k === tab ? "primary" : ""}" href="#oversight/${k}">${t}</a>`).join("")}</div><div id="ov"></div>`;
   const el = $("#ov", view);
-  const fns = { exec: execTab, votes: votesTab, audit: auditTab, journal: journalTab, macro: macroTab, routing: routingTab };
+  if (isPreview) {
+    el.innerHTML = `<div class="notice">Oversight needs the app's server (audit log, trade cards, journal, calendar and knowledge base live there). Run <b>python run.py</b> on your computer and open http://127.0.0.1:8000/#oversight.</div>`;
+    return null;
+  }
+  const fns = { exec: execTab, votes: votesTab, audit: auditTab, journal: journalTab, macro: macroTab, knowledge: knowledgeTab, routing: routingTab };
   return (await fns[tab](el)) || null;
 }
 
@@ -45,6 +49,8 @@ function consensusBar(v) {
   const n = v.rows.length || 1;
   return `<div class="cbar"><i style="width:${(100 * v.tally.BUY) / n}%;background:#22c79a"></i><i style="width:${(100 * v.tally.HOLD) / n}%;background:#4a4f78"></i><i style="width:${(100 * v.tally.SELL) / n}%;background:#ff5c7a"></i></div>`;
 }
+const evidenceHtml = (kb, cited = []) => kb?.length ? `<div class="muted" style="font-size:12px;margin-top:4px">Evidence retrieved for COS: ${kb.map((k) =>
+  `<span class="pill" title="${esc(k.source)} · similarity ${k.score}" style="${cited.includes(k.id) ? "border-color:#f5b942;color:#f5b942" : ""}">${esc(k.title)}${cited.includes(k.id) ? " ✓ cited" : ""}</span>`).join(" ")}</div>` : "";
 const finalTxt = (v) => `Consensus <b>${v.consensus}</b> (weighted ${signed(v.weighted_score)}) · COS call <b>${v.final}</b> · agreement ${v.agreement == null ? "—" : Math.round(v.agreement * 100) + "%"}${v.dissent.length ? ` · dissent: ${v.dissent.join(", ")}` : ""}`;
 
 // ------------------------------------------------------------------ execution: mode, cards, guardrails
@@ -125,6 +131,7 @@ async function execTab(el) {
       <div class="kv">Risk if stopped<b>${esc((c.risk?.checks || []).find((x) => x[0] === "Risk at stop")?.[2] || "—")}</b></div>
       <div class="muted" style="margin:6px 0">${esc(c.thesis?.say || "")}</div>
       ${v ? `${v.rows.map(voteChip).join("")}${consensusBar(v)}<div class="muted" style="font-size:12px">${finalTxt(v)}</div>` : ""}
+      ${evidenceHtml(c.thesis?.knowledge, c.thesis?.citations)}
       ${c.minority_report ? `<div class="muted" style="font-size:12px">Minority report: ${esc(c.minority_report)}</div>` : ""}
       <details><summary class="muted" style="cursor:pointer;font-size:12px">RISK checks and the verified numbers</summary>
         ${(c.risk?.checks || []).map(([n, ok, d]) => `<div class="kv">${esc(n)}<b class="${ok ? "ok" : "bad"}">${ok ? "✓" : "✗"} ${esc(d)}</b></div>`).join("")}
@@ -149,7 +156,7 @@ async function votesTab(el) {
   const row = (d) => `<div class="ov-card ${d.votes.final === "BUY" ? "buy" : d.votes.final === "SELL" ? "sell" : ""}">
     <div class="row1"><b>${esc(d.market)}</b><span class="muted">${timeStr(d.time)}</span><span style="flex:1"></span><span class="pill">${esc(d.action.toUpperCase())} → ${esc(d.outcome || "")}</span></div>
     <div>${d.votes.rows.map(voteChip).join("")}</div>${consensusBar(d.votes)}<div class="muted" style="font-size:12px">${finalTxt(d.votes)}
-    ${d.votes.consensus !== d.votes.final ? ` · <span class="bad">COS went against the consensus</span>` : ""}</div></div>`;
+    ${d.votes.consensus !== d.votes.final ? ` · <span class="bad">COS went against the consensus</span>` : ""}</div>${evidenceHtml(d.knowledge, d.citations)}</div>`;
   await draw();
   return onLive((ev) => {
     if (ev.type === "decision" && ev.desk === desk && ev.decision.votes) {
@@ -276,6 +283,39 @@ async function macroTab(el) {
       ${mx.markets.map((a, i) => `<tr><th style="font-size:10px;text-align:right">${a}</th>${mx.values[i].map((v) => `<td style="background:${col(v)}">${v == null ? "" : v.toFixed(2)}</td>`).join("")}</tr>`).join("")}</table>
       <p class="muted" style="font-size:12px">RISK uses these numbers: a new trade that repeats an open bet (|corr| above your limit, same effective direction) is cut to half size.</p></div></div>
   </div></div>`;
+}
+
+// ------------------------------------------------------------------ knowledge base
+async function knowledgeTab(el) {
+  const kb = await api("/api/knowledge");
+  el.innerHTML = `<div class="ov-grid"><div>
+    <div class="panel"><div class="panel-h">Knowledge base <span class="sub">${kb.passages.length} passages · ${esc(kb.index)}</span></div><div class="panel-b">
+      <input id="k-q" placeholder="Search, e.g. RBI rate decision banks" style="width:100%"><div id="k-hits" style="margin-top:8px"></div>
+      <details style="margin-top:10px"><summary class="muted" style="cursor:pointer">All passages</summary>
+      ${kb.passages.map((p) => `<div class="ov-card"><div class="row1"><b>${esc(p.title)}</b><span class="pill">${p.kind}</span><span style="flex:1"></span>${p.added ? `<button class="btn small" data-del="${p.id}">Delete</button>` : ""}</div>
+        <div style="font-size:13px;margin:4px 0">${esc(p.text.slice(0, 600))}${p.text.length > 600 ? "…" : ""}</div><div class="muted" style="font-size:11px">Source: ${esc(p.source)}</div></div>`).join("")}</details>
+    </div></div>
+  </div><div>
+    <div class="panel"><div class="panel-h">Add a filing, playbook or rule</div><div class="panel-b ov-form">
+      <label>Title</label><input id="k-t" style="width:100%" placeholder="e.g. Reliance Q2 FY27 results: segment commentary">
+      <label>Kind</label><select id="k-kind"><option value="filing">Company filing</option><option value="playbook">Playbook</option><option value="policy">Central bank policy</option><option value="rules">My trading rule</option><option value="note">Note</option></select>
+      <label>Source (link or document name)</label><input id="k-s" style="width:100%" placeholder="https://www.bseindia.com/...">
+      <label>Text</label><textarea id="k-x" rows="9" style="width:100%" placeholder="Paste the passage the desk should be able to cite"></textarea>
+      <button class="btn primary" id="k-add" style="margin-top:8px">Add to the knowledge base</button>
+      <p class="muted" style="font-size:12px">Before every COS decision the desk retrieves the closest passages for the market, its sector and any release due soon. They go into COS's prompt with their ids, into the decision record, and into the audit log with their similarity scores. Your own strategies' words are always included as "My rule" passages.</p>
+    </div></div></div></div>`;
+  const search = async () => {
+    const q = $("#k-q", el).value.trim(); if (!q) return ($("#k-hits", el).innerHTML = "");
+    const r = await api(`/api/knowledge/search?q=${encodeURIComponent(q)}&k=5`);
+    $("#k-hits", el).innerHTML = r.hits.map((p) => `<div class="ov-card"><div class="row1"><b>${esc(p.title)}</b><span class="pill">${p.kind}</span><span style="flex:1"></span><span class="mono muted">similarity ${p.score}</span></div>
+      <div style="font-size:13px;margin:4px 0">${esc(p.text.slice(0, 500))}</div><div class="muted" style="font-size:11px">Source: ${esc(p.source)}</div></div>`).join("") || `<div class="empty">Nothing close enough.</div>`;
+  };
+  $("#k-q", el).onchange = search;
+  $("#k-add", el).onclick = async () => {
+    try { await api("/api/knowledge", { method: "POST", body: { title: $("#k-t", el).value, kind: $("#k-kind", el).value, source: $("#k-s", el).value, text: $("#k-x", el).value } });
+      toast("Added. The desk can now retrieve it."); knowledgeTab(el); } catch (e) { toast(e.message, true); }
+  };
+  $$("[data-del]", el).forEach((b) => (b.onclick = async () => { await api(`/api/knowledge/${b.dataset.del}`, { method: "DELETE" }); knowledgeTab(el); }));
 }
 
 // ------------------------------------------------------------------ routing

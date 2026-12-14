@@ -270,3 +270,37 @@ def test_api():
     r = c.post("/api/desk/algo/settings", json={"guardrails": {"max_trades_per_day": 3}}).json()
     assert r["settings"]["guardrails"]["max_trades_per_day"] == 3 and "event_action" in r["settings"]["guardrails"]
     assert c.get("/api/audit?kind=settings&limit=1").json()["entries"][0]["data"]["after"]["guardrails"]
+
+
+# ---------------------------------------------------------------- knowledge base
+def test_knowledge_base_retrieval(tmp_path):
+    from backend.knowledge import Knowledge, evidence_for
+    from backend.markets import get
+    kb = Knowledge(added=tmp_path / "added.json")
+    assert kb.summary()["by_kind"]["playbook"] >= 5 and kb.summary()["by_kind"]["policy"] >= 3
+    top = kb.search("RBI repo rate decision banks", 2)
+    assert top and "RBI" in top[0]["title"]
+    assert kb.search("FOMC press conference", 1)[0]["title"].startswith("FOMC")
+    p = kb.add("Reliance Q2 results", "Reliance reported refining margins improved and retail grew; filing excerpt.", "filing", "https://example.org/r")
+    assert kb.search("Reliance refining margins", 1)[0]["id"] == p["id"]
+    assert kb.delete(p["id"]) and not kb.delete("nope")
+    ev = evidence_for(get("USDINR"), [{"title": "US CPI"}])
+    assert ev and all({"id", "source", "score"} <= set(e) for e in ev)
+
+
+def test_decision_records_its_evidence(desk):
+    rec = asyncio.run(desk.run_cycle("USDINR", "test"))
+    assert rec["knowledge"] and all(k["source"] for k in rec["knowledge"])
+    rows = audit.LOG.for_cycle(rec["cycle"])
+    assert any(r["kind"] == "tool_call" and r["data"]["tool"] == "retrieve" for r in rows)
+    cos_prompt = next(r["data"]["prompt"] for r in rows if r["kind"] == "llm_call" and r["data"]["agent"] == "COS")
+    assert '"knowledge"' in cos_prompt
+
+
+def test_new_card_supersedes_waiting_one(desk):
+    desk.settings["mode"] = "copilot"
+    asyncio.run(desk.run_cycle("GOLD", "test"))
+    first = desk.open_cards()[0]["id"]
+    asyncio.run(desk.run_cycle("GOLD", "test"))
+    assert len([c for c in desk.open_cards() if c["market"] == "GOLD"]) == 1
+    assert desk.card(first)["status"] == "superseded"
