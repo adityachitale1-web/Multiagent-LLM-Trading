@@ -65,7 +65,46 @@ def _functions(df: pd.DataFrame) -> dict[str, Callable]:
         "cross_down": lambda a, b: (_as_series(a, df.index) < _as_series(b, df.index))
         & (_as_series(a, df.index).shift(1) >= _as_series(b, df.index).shift(1)),
         "abs": lambda x: _as_series(x, df.index).abs(),
+        # session helpers (a session is one UTC day, which holds the whole NSE and MCX trading day)
+        "bar_of_day": lambda: _bar_of_day(df),
+        "or_high": lambda n: _opening_range(df, int(n), "high"),
+        "or_low": lambda n: _opening_range(df, int(n), "low"),
+        "prev_day_high": lambda: _prev_day(df, "high"),
+        "prev_day_low": lambda: _prev_day(df, "low"),
+        "prev_day_close": lambda: _prev_day(df, "close"),
+        "ist_time": lambda: _ist_time(df),
     }
+
+
+def _day(df: pd.DataFrame) -> pd.Series:
+    return (df["time"].astype("int64") // 86400).rename(None)
+
+
+def _bar_of_day(df: pd.DataFrame) -> pd.Series:
+    """0 for the first bar of each day, 1 for the next, and so on."""
+    return df.groupby(_day(df)).cumcount().astype(float)
+
+
+def _opening_range(df: pd.DataFrame, n: int, col: str) -> pd.Series:
+    """High (or low) of the first n bars of the day, known only once those n bars have closed."""
+    day, k = _day(df), _bar_of_day(df)
+    first = df[col].where(k < n)
+    rng = first.groupby(day).transform("max" if col == "high" else "min")
+    return rng.where(k >= n)
+
+
+def _prev_day(df: pd.DataFrame, col: str) -> pd.Series:
+    """The previous day's high, low or close, on every bar of the current day."""
+    day = _day(df)
+    agg = {"high": "max", "low": "min", "close": "last"}[col]
+    per_day = df[col].groupby(day).agg(agg)
+    return day.map(per_day.shift(1)).astype(float)
+
+
+def _ist_time(df: pd.DataFrame) -> pd.Series:
+    """Bar start time in India (UTC+5:30) as HHMM, e.g. 915 or 1500."""
+    m = ((df["time"].astype("int64") + 19800) % 86400) // 60
+    return (m // 60 * 100 + m % 60).astype(float)
 
 
 FUNCTION_NAMES = sorted(_functions(pd.DataFrame({k: [1.0] for k in ("time",) + SERIES})).keys())

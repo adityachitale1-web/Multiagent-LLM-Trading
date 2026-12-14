@@ -13,7 +13,7 @@ user a signal or trades a **paper** account by itself. No real money is involved
 |---|---|
 | **Trade** | Market list (equities, commodities, forex), live candlestick chart, paper order panel (market / limit / stop, leverage, take-profit and stop-loss), positions, orders, history and news. **Ask the desk** runs the agents on the market you're looking at. |
 | **AI Desk** | Two tabs: **Hybrid** (LLM agents + algorithms) and **Algorithmic** (algorithms only). The agents sit around a table and talk in speech bubbles as they work. Agent status cards, the desk's paper balance and equity curve, the latest decision with its full debate transcript, and a `desk.py` view of every rule the desk follows. Start, Pause, Stop, Run now, Setup (markets, timeframe, risk, leverage, limits, debate settings), Strategies and **Ask Claude**. |
-| **Strategies** | The three default strategies, plus your own. Every strategy opens as one form: **name**, **type**, a stepper for each setting with its allowed range and a one-line explanation, **Trade** (Both, Long only, Short only), **Exits** (stop loss, take profit), **Safety** switches (skip wild markets, wait after a stop), the rules with the numbers filled in, and **Test on past data** (7, 30 or 90 days or all history, after Indian costs) with the result and chart next to it. **New strategy** starts from one of 6 ready types, from your own words, from rules you write, or from a chat with Claude. A test that makes no trades says why, for example which entry conditions never happen on the same bar. **Let the AI tune the settings** (train, validation, test) and walk-forward are still there for the full history. Save, or save and put it on a desk in one click. |
+| **Strategies** | 23 built-in strategies (trend, mean reversion, breakout, intraday), filterable by style, each with a **Best for** line, plus your own. Every strategy opens as one form: **name**, **type**, a stepper for each setting with its allowed range and a one-line explanation, **Trade** (Both, Long only, Short only), **Exits** (stop loss, take profit), **Safety** switches (skip wild markets, wait after a stop), the rules with the numbers filled in, and **Test on past data** (7, 30 or 90 days or all history, after Indian costs) with the result and chart next to it. **New strategy** starts from one of 6 ready types, from your own words, from rules you write, or from a chat with Claude. A test that makes no trades says why, for example which entry conditions never happen on the same bar. **Let the AI tune the settings** (train, validation, test) and walk-forward are still there for the full history. Save, or save and put it on a desk in one click. |
 | **Results** | Hybrid desk vs algorithmic desk vs your manual trades, all on separate paper accounts. |
 
 ![Trade page](docs/screenshots/trade.png)
@@ -108,6 +108,20 @@ limits and the paper broker are plain Python, and the model calls go straight to
 | **Time-series momentum**: sign of past returns over 3 lookbacks, volatility-scaled | Moskowitz, Ooi & Pedersen (2012), *Journal of Financial Economics*; Hurst, Ooi & Pedersen (2017), *Journal of Portfolio Management*: positive across 67 markets and every decade since 1880 |
 | **Short-term reversal (RSI-2)** with a 200-bar trend filter | Lehmann (1990), *QJE*; Lo & MacKinlay (1990), *Review of Financial Studies*; Connors & Alvarez (2009) |
 | **Channel breakout (Donchian)**: 55-bar entry, 20-bar exit, 2×ATR stop | The managed-futures trend rule set; same trend family as Hurst et al. (2017) |
+
+These three are on both desks by default. Twenty more built-ins sit next to them on the Strategies page,
+written in the rule language so anyone can read their exact rules (`LIBRARY` in `backend/strategies.py`):
+
+| Style | Built-ins |
+|---|---|
+| Trend | 200-day trend filter (Faber 2007), Golden cross 50/200 (Brock, Lakonishok & LeBaron 1992), EMA crossover 9/21, MACD trend (Chong & Ng 2008), ADX trend (Wilder 1978), Absolute momentum 12 months (Antonacci 2014), 52-week-high momentum (George & Hwang 2004), Trend pullback (Stochastic + ADX) |
+| Mean reversion | Bollinger mean reversion, Z-score reversion (Poterba & Summers 1988), IBS reversal (Pagonidis 2014), Double 7s (Connors & Alvarez 2009), RSI 30/70 (Wilder 1978), VWAP reversion (intraday) |
+| Breakout | Opening range breakout, ORB (Holmberg et al. 2013; Zarattini, Barbon & Aziz 2024), Previous-day high/low breakout (Crabel 1990), Keltner channel breakout, Bollinger breakout, NR7 breakout (Crabel 1990), Volume-confirmed breakout (Gervais, Kaniel & Mingelgrin 2001) |
+
+Each strategy carries a `fit` label (style, holding period, risk, level, published evidence, markets, best timeframe)
+that the Strategies page shows and the Setup quiz ranks by. Intraday ones stop opening trades at 2:30 PM IST, are flat
+by 3:15 PM IST and never trade on daily bars. The rule language gained the session helpers they need:
+`or_high(n)`, `or_low(n)`, `prev_day_high()`, `prev_day_low()`, `prev_day_close()`, `bar_of_day()` and `ist_time()`.
 
 Position sizing in RISK follows volatility-managed portfolios (Moreira & Muir (2017), *Journal of Finance*).
 

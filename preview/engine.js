@@ -149,7 +149,36 @@ function functions(f) {
     cross_up: [["a", "b"], (a) => cross(a.a, a.b, true), 2],
     cross_down: [["a", "b"], (a) => cross(a.a, a.b, false), 2],
     abs: [["x"], (a) => src(a.x).map(Math.abs), 1],
+    // session helpers (a session is one UTC day, which holds the whole NSE and MCX trading day)
+    bar_of_day: [[], () => session(f).k],
+    or_high: [["n"], (a) => openingRange(f, int(a.n), true), 1],
+    or_low: [["n"], (a) => openingRange(f, int(a.n), false), 1],
+    prev_day_high: [[], () => prevDay(f, "high")],
+    prev_day_low: [[], () => prevDay(f, "low")],
+    prev_day_close: [[], () => prevDay(f, "close")],
+    ist_time: [[], () => f.time.map((t) => { const m = Math.floor((((t + 19800) % 86400) + 86400) % 86400 / 60); return Math.floor(m / 60) * 100 + (m % 60); })],
   };
+}
+
+// day number and bar-of-day index for every bar (backend/rules.py _day, _bar_of_day)
+function session(f) {
+  const day = f.time.map((t) => Math.floor(t / 86400)), k = [];
+  day.forEach((d, i) => k.push(i > 0 && d === day[i - 1] ? k[i - 1] + 1 : 0));
+  return { day, k };
+}
+function openingRange(f, n, high) {
+  const { day, k } = session(f), src = high ? f.high : f.low, rng = {};
+  day.forEach((d, i) => { if (k[i] < n) rng[d] = rng[d] === undefined ? src[i] : high ? Math.max(rng[d], src[i]) : Math.min(rng[d], src[i]); });
+  return day.map((d, i) => (k[i] >= n ? rng[d] : NaN));
+}
+function prevDay(f, col) {
+  const { day } = session(f), per = new Map();
+  day.forEach((d, i) => {
+    const v = f[col][i], p = per.get(d);
+    per.set(d, p === undefined ? v : col === "high" ? Math.max(p, v) : col === "low" ? Math.min(p, v) : v);
+  });
+  const days = [...per.keys()], before = new Map(days.map((d, j) => [d, j > 0 ? per.get(days[j - 1]) : NaN]));
+  return day.map((d) => before.get(d));
 }
 const REQUIRED = { sma: 1, ema: 1, roc: 1, zscore: 1 };
 export const FUNCTION_NAMES = Object.keys(functions({ time: [0], open: [1], high: [1], low: [1], close: [1], volume: [1] })).sort();
