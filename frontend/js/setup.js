@@ -230,6 +230,8 @@ export async function renderSetup(view, arg) {
     const mine = lib.strategies.filter((s) => s.source !== "default");
     const keep = new Set(mine.filter((s) => (saved.plan?.own || []).includes(s.id)).map((s) => s.id));
     const x = PROFILES[kind];
+    // The desks are shared by everyone; with sign-in on only admins change them (backend/auth.py).
+    const runsDesks = !state.user || state.user.role === "admin";
     const deskName = { hybrid: "Hybrid desk", algo: "Algorithmic desk" };
     if (!can("algo_desk")) plan.desk = "hybrid";
     else if (plan.autonomous && ["rules", "saved"].includes(answers.own)) plan.desk = "algo";
@@ -268,10 +270,11 @@ export async function renderSetup(view, arg) {
         </div></div>
       </div></div>
       <div class="panel panel-b su-apply">
-        <span class="muted">Apply puts these strategies and settings on the ${deskName[plan.desk]}${plan.autonomous ? " and starts it" : ""}. Paper money only; you can change anything later.</span>
+        <span class="muted">${runsDesks ? `Apply puts these strategies and settings on the ${deskName[plan.desk]}${plan.autonomous ? " and starts it" : ""}. Paper money only; you can change anything later.`
+          : "The desks are shared and run by the admins. Saving keeps this plan on your profile and adds the recommended strategies to the Strategies page, so you can test them and trade their signals on the Trade tab."}</span>
         <span style="flex:1"></span>
         <button class="btn" id="su-retake">Retake the quiz</button>
-        <button class="btn primary" id="su-applybtn">Apply my plan</button></div>`;
+        <button class="btn primary" id="su-applybtn">${runsDesks ? "Apply my plan" : "Save my plan"}</button></div>`;
 
     $$(".su-own input", body).forEach((c) => (c.onchange = () => (c.checked ? keep.add(c.dataset.id) : keep.delete(c.dataset.id))));
     if ($("#su-claude", body)) $("#su-claude", body).onclick = () => openChat("Here is my trading strategy in my own words: ");
@@ -290,12 +293,14 @@ export async function renderSetup(view, arg) {
         }
         const strategies = [...ids, ...keep];
         const { desk, autonomous, ...settings } = plan;
-        await api(`/api/desk/${desk}/settings`, { method: "POST", body: { ...settings, strategies } });
-        if (autonomous) await api(`/api/desk/${desk}/start`, { method: "POST" }).catch((err) => toast(err.message, true));
-        localStorage.setItem("navtark.desk", desk);
-        await saveProfile({ profile: kind, answers, plan: { ...plan, strategies, own: [...keep], applied_at: Date.now() / 1000 } });
-        toast(`Plan applied to the ${deskName[desk]}`);
-        location.hash = "#desk";
+        if (runsDesks) {
+          await api(`/api/desk/${desk}/settings`, { method: "POST", body: { ...settings, strategies } });
+          if (autonomous) await api(`/api/desk/${desk}/start`, { method: "POST" }).catch((err) => toast(err.message, true));
+          localStorage.setItem("navtark.desk", desk);
+        }
+        await saveProfile({ profile: kind, answers, plan: { ...plan, strategies, own: [...keep], applied_at: runsDesks ? Date.now() / 1000 : null } });
+        toast(runsDesks ? `Plan applied to the ${deskName[desk]}` : "Plan saved. Your recommended strategies are on the Strategies page.");
+        location.hash = runsDesks ? "#desk" : "#strategies";
       } catch (err) { toast(err.message, true); e.target.disabled = false; }
     };
   }

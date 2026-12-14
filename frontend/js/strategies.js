@@ -1,7 +1,7 @@
 import { api, $, $$, h, esc, num, pct, cls, toast, makeChart, timeStr } from "./ui.js";
 import { state } from "./app.js";
 import { openChat } from "./chat.js";
-import { can } from "./profile.js";
+import { can, profile } from "./profile.js";
 
 const day = (ts) => new Date(ts * 1000).toLocaleDateString([], { year: "numeric", month: "short", day: "numeric" });
 const copy = (x) => JSON.parse(JSON.stringify(x));
@@ -49,7 +49,7 @@ export async function renderStrategies(view, arg) {
   function drawList() {
     $("#scount").textContent = `${data.strategies.length}`;
     $("#slist").innerHTML = data.strategies.map((s) => `<div class="scard ${s.id === selId ? "sel" : ""}" data-id="${s.id}">
-      <b>${esc(s.name)}</b><span class="badge">${SOURCE[s.source] || SOURCE.rules}</span>
+      <b>${esc(s.name)}</b><span class="badge">${SOURCE[s.source] || SOURCE.rules}</span>${(profile().profile?.plan?.strategies || []).includes(s.id) ? `<span class="badge rec">recommended for you</span>` : ""}
       <small>${esc(s.description || "")}</small>
       ${s.last_backtest?.summary ? `<small>Last test ${s.last_backtest.summary.market} ${s.last_backtest.summary.tf}: ${s.last_backtest.summary.trades ? `Sharpe <b class="${cls(s.last_backtest.summary.sharpe)}">${num(s.last_backtest.summary.sharpe)}</b>, return ${pct(s.last_backtest.summary.total_return_pct, 1)}, ${s.last_backtest.summary.trades} trades` : `<b class="down">no trades</b>`}</small>` : ""}
     </div>`).join("");

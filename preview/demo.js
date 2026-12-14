@@ -396,19 +396,28 @@ async function runTest(s, b, saved) {
 const tick0 = () => sleep(20);     // let the page paint between heavy steps
 
 // ------------------------------------------------------------------ routes
-// The Setup tab's profile, kept in this browser (the app keeps it per signed-in user on the server).
-let PROFILE = null;
-try { PROFILE = JSON.parse(localStorage.getItem("navtark.preview.profile") || "null"); } catch (e) { PROFILE = null; }
-const keepProfile = () => { try { localStorage.setItem("navtark.preview.profile", JSON.stringify(PROFILE)); } catch (e) { /* storage off: keep it for this visit */ } };
-const profileOut = () => ({ user: "local", kind: PROFILE?.profile || null, locked: false, profile: PROFILE });
+// The Setup tab's profile per user, kept in this browser (the app keeps it on the server, backend/profile.py).
+// When the preview's sign-in has a user, their sign-up choice of retail or institutional wins (locked).
+const readLS = (k, d) => { try { return JSON.parse(localStorage.getItem(k) || "null") ?? d; } catch (e) { return d; } };
+let PROFILES = readLS("navtark.preview.profiles", {});
+const keepProfiles = () => { try { localStorage.setItem("navtark.preview.profiles", JSON.stringify(PROFILES)); } catch (e) { /* storage off: keep it for this visit */ } };
+function profileUser() {
+  const u = readLS("navtark_demo_user", null);
+  if (!u) return { id: "local", kind: null };
+  const kind = readLS("navtark_demo_users", {})[u.id]?.profile || u.profile || null;
+  return { id: u.id, kind: ["retail", "institutional"].includes(kind) ? kind : null };
+}
+const profileOut = () => { const u = profileUser(), rec = PROFILES[u.id] || null;
+  return { user: u.id, kind: u.kind || rec?.profile || null, locked: !!u.kind, profile: rec }; };
 
 const routes = [
   ["GET", /^\/api\/profile$/, () => profileOut()],
   ["PUT", /^\/api\/profile$/, (m, b) => {
     if (!["retail", "institutional"].includes(b.profile)) fail("profile must be one of: retail, institutional");
-    PROFILE = { profile: b.profile, answers: b.answers || {}, plan: b.plan || {}, updated_at: Date.now() / 1000 }; keepProfile(); return profileOut();
+    const u = profileUser();
+    PROFILES[u.id] = { profile: u.kind || b.profile, answers: b.answers || {}, plan: b.plan || {}, updated_at: Date.now() / 1000 }; keepProfiles(); return profileOut();
   }],
-  ["DELETE", /^\/api\/profile$/, () => { PROFILE = null; keepProfile(); return { ok: true }; }],
+  ["DELETE", /^\/api\/profile$/, () => { delete PROFILES[profileUser().id]; keepProfiles(); return { ok: true }; }],
   ["GET", /^\/api\/markets$/, () => D.markets],
   ["GET", /^\/api\/status$/, () => ({ ...D.status, data_source: "demo", preview: true, live: false, provider: "demo", kite: { configured: false, connected: false }, upstox: { configured: false, connected: false } })],
   ["GET", /^\/api\/quotes$/, () => Object.values(Q).map((q) => ({ ...q }))],
