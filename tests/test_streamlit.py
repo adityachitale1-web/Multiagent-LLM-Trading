@@ -38,7 +38,7 @@ def test_calls_reach_the_backend_and_only_the_api(client):
 
 def test_batches_answer_fast_calls_and_carry_slow_ones_over():
     class SlowClient:
-        def request(self, method, path, json=None, follow_redirects=False):
+        def request(self, method, path, json=None, follow_redirects=False, headers=None):
             if "slow" in path:
                 time.sleep(0.6)
 

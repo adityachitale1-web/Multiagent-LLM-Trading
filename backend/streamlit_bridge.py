@@ -50,13 +50,16 @@ def build_ui_folder(out: Path | None = None) -> Path:
     return out
 
 
-def call(client, req: dict) -> dict:
-    """Answer one API call from the page by calling the backend in-process."""
+def call(client, req: dict, token: str | None = None) -> dict:
+    """Answer one API call from the page by calling the backend in-process, as the signed-in user
+    (`token` is that user's session token from backend.auth, sent as a Bearer header)."""
     rid, path, method = req.get("id"), str(req.get("path") or ""), str(req.get("method") or "GET").upper()
     if not path.startswith("/api/") or method not in _METHODS:
         return {"id": rid, "status": 400, "data": {"detail": "Not an app API call"}}
+    headers = {"Authorization": f"Bearer {token}"} if token else {}
     try:
-        r = client.request(method, path, json=req.get("body") if method != "GET" else None, follow_redirects=False)
+        r = client.request(method, path, json=req.get("body") if method != "GET" else None, headers=headers,
+                           follow_redirects=False)
         try:
             data = r.json()
         except Exception:
@@ -67,7 +70,7 @@ def call(client, req: dict) -> dict:
 
 
 def new_session() -> dict:
-    return {"seq": 0, "jobs": {}, "answer": {"seq": 0, "done": [], "pending": []}}
+    return {"seq": 0, "jobs": {}, "answer": {"seq": 0, "done": [], "pending": []}, "token": None, "logout": False}
 
 
 def process(me: dict, batch, client, pool: Executor, wait_seconds: float = WAIT_SECONDS) -> dict:
@@ -77,7 +80,9 @@ def process(me: dict, batch, client, pool: Executor, wait_seconds: float = WAIT_
         me["seq"] = int(batch["seq"])
         for req in batch.get("requests") or []:
             if isinstance(req, dict) and req.get("id") is not None and len(me["jobs"]) < MAX_JOBS:
-                me["jobs"][req["id"]] = pool.submit(call, client, req)
+                if req.get("path") == "/api/auth/logout":    # signing out is Streamlit's job (streamlit_app.py)
+                    me["logout"] = True
+                me["jobs"][req["id"]] = pool.submit(call, client, req, me.get("token"))
         if me["jobs"]:
             wait(list(me["jobs"].values()), timeout=wait_seconds)
         done = [f.result() for f in list(me["jobs"].values()) if f.done()]

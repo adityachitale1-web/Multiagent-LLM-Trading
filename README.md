@@ -159,6 +159,52 @@ python run.py
 Open **http://localhost:8000**. Until you connect Kite or Upstox (below) the app runs on a clearly labelled
 demo feed, with the **offline** agents (transparent rule-based reasoning, free, no key).
 
+### Sign-in: admins and Google
+
+Everyone signs in. On the sign-up page a new user picks **Retail trader** or **Institutional player**;
+that choice is stored with the account (only an admin can change it later, on the Admin page).
+
+- **Admins**: Aditya Chitale, Geetanjali Dwivedi and Karan Baid. They sign in with a username
+  (`aditya`, `geetanjali`, `karan`) and a password, or with Google once their Google address is on the
+  admin list. Only admins can connect Kite or Upstox, switch the agents' models, reset paper accounts,
+  pause, stop, run or reconfigure the AI desks (anyone signed in can press Start), trade the desks' accounts, and open the **Admin** page
+  (who has signed in, and their profile).
+- **Everyone else** signs in with Google and gets the trader role: the Trade page with their paper
+  account, strategies, backtests, results and Ask Claude.
+
+Set it up on your computer (everything goes into `.env`, which git ignores; nothing secret is committed):
+
+```
+python set_up_login.py password aditya      # each admin's password; only a scrypt hash is saved
+python set_up_login.py google               # the Google OAuth client ID and secret
+python set_up_login.py admins a@gmail.com b@gmail.com c@gmail.com   # admins' Google addresses
+```
+
+The Google client is a "Web application" OAuth client from Google Cloud Console (APIs & Services >
+Credentials). Its authorised redirect URIs: `http://127.0.0.1:8000/auth/google/callback` for this
+computer and `https://<your-app>.streamlit.app/oauth2callback` for the hosted app.
+
+On Streamlit Community Cloud, Google sign-in uses Streamlit's own `st.login`. Put this in the app's
+Settings > Secrets, together with the lines `set_up_login.py` printed:
+
+```toml
+NAVTARK_ADMIN_PASSWORD_ADITYA = "scrypt$..."      # from set_up_login.py, one line per admin
+NAVTARK_ADMIN_EMAILS = "a@gmail.com,b@gmail.com,c@gmail.com"
+
+[auth]
+redirect_uri = "https://<your-app>.streamlit.app/oauth2callback"
+cookie_secret = "<any long random text>"
+
+[auth.google]
+client_id = "<client id>.apps.googleusercontent.com"
+client_secret = "<client secret>"
+server_metadata_url = "https://accounts.google.com/.well-known/openid-configuration"
+```
+
+Sign-in switches on by itself as soon as an admin password or a Google client is set
+(`NAVTARK_AUTH=auto`). `NAVTARK_AUTH=off` runs the app without sign-in (everyone is an admin), as
+before; the tests use that.
+
 ### Live prices from Zerodha Kite
 
 The app uses only Kite Connect's *data* APIs (no order APIs), so it needs no static IP whitelist and
@@ -378,8 +424,9 @@ backend/   FastAPI app: feed, news, fundamentals, indicators, rules, strategies,
            costs, risk, broker (paper), llm, agents, graph (the decision cycle as a LangGraph
            state graph), desk (runs the graph per market, streams speech to the UI), strategy_ai, main
            chat (Ask Claude relay), kite and upstox (live data), tracing (LangSmith tracing), studio (graphs for
-           LangGraph Studio, listed in langgraph.json)
-frontend/  index.html + vanilla JS modules (trade, desk, strategies, results, chat) and CSS
+           LangGraph Studio, listed in langgraph.json), auth (sign-in, admins, roles, retail/institutional)
+frontend/  index.html + vanilla JS modules (trade, desk, strategies, results, chat, auth) and CSS
+set_up_login.py   admin passwords, the Google client and the admins' Google addresses, into .env
 streamlit_app.py  the same app as a Streamlit app (for Streamlit Community Cloud); backend/streamlit_bridge.py
            and frontend/js/streamlit.js carry the page's API calls through Streamlit
 preview/   the page that runs inside Claude with no server: build.py assembles it from the same

@@ -396,6 +396,54 @@ async function runTest(s, b, saved) {
 const tick0 = () => sleep(20);     // let the page paint between heavy steps
 
 // ------------------------------------------------------------------ routes
+// ------------------------------------------------------------------ sign-in (demo: no real Google or passwords)
+// The app's sign-in (backend/auth.py) in the browser: users live in this page's storage only.
+const ADMINS = { aditya: "Aditya Chitale", geetanjali: "Geetanjali Dwivedi", karan: "Karan Baid" };
+const ADMIN_ONLY = [
+  ["POST", /^\/api\/providers$/], ["POST", /^\/api\/account\/[^/]+\/reset$/],
+  ["POST", /^\/api\/account\/(?!manual$)[^/]+\/close-all$/], ["POST", /^\/api\/positions\/(?!manual\/)[^/]+\/.+$/],
+  ["DELETE", /^\/api\/orders\/(?!manual\/)[^/]+\/.+$/], ["POST", /^\/api\/desk\/[^/]+\/(settings|pause|stop|run)$/],
+  ["GET", /^\/api\/admin(\/.*)?$/], ["POST", /^\/api\/admin(\/.*)?$/],
+];
+const store = (k, v) => (v === undefined ? JSON.parse(localStorage.getItem(k) || "null") : localStorage.setItem(k, JSON.stringify(v)));
+const me = () => store("navtark_demo_user");
+const users = () => store("navtark_demo_users") || {};
+function remember(user, profile) {
+  const all = users(), rec = all[user.id] || { first_seen: now(), logins: 0 };
+  Object.assign(rec, { name: user.name, email: user.email, role: user.role, provider: user.provider, last_seen: now(), logins: rec.logins + 1 });
+  if (!rec.profile && profile) rec.profile = profile;
+  all[user.id] = rec; store("navtark_demo_users", all);
+  const u = { ...user, profile: rec.profile || null };
+  store("navtark_demo_user", u); return u;
+}
+const authRoutes = [
+  ["GET", /^\/api\/auth\/me$/, () => ({ user: me() ? { ...me(), profile: users()[me().id]?.profile || me().profile } : null,
+    auth: { enabled: true, google: true, password: true, preview: true } })],
+  ["POST", /^\/api\/auth\/login$/, (m, b) => {
+    const u = String(b.username || "").trim().toLowerCase();
+    if (!ADMINS[u] || !b.password) fail("Wrong username or password. Only the three admins sign in with a password; everyone else uses Google.");
+    return { user: remember({ id: `admin:${u}`, name: ADMINS[u], email: "", role: "admin", provider: "password" }, b.profile) };
+  }],
+  ["POST", /^\/api\/auth\/demo_google$/, (m, b) => {
+    const email = String(b.email || "").trim().toLowerCase();
+    if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)) fail("Type an email address");
+    return { user: remember({ id: `google:${email}`, name: b.name || email.split("@")[0], email, role: "trader", provider: "google" }, b.profile) };
+  }],
+  ["POST", /^\/api\/auth\/logout$/, () => { localStorage.removeItem("navtark_demo_user"); return { ok: true }; }],
+  ["POST", /^\/api\/auth\/profile$/, (m, b) => {
+    const u = me() || fail("Please sign in first."), all = users();
+    if (all[u.id]?.profile) fail("Your profile was set when you signed up. Ask an admin to change it.");
+    all[u.id] = { ...(all[u.id] || {}), profile: b.profile }; store("navtark_demo_users", all);
+    return { user: { ...u, profile: b.profile } };
+  }],
+  ["GET", /^\/api\/admin\/users$/, () => ({ users: Object.entries(users()).map(([id, v]) => ({ id, ...v })).sort((a, b) => b.last_seen - a.last_seen),
+    admins: Object.entries(ADMINS).map(([username, name]) => ({ username, name, password_set: true })), admin_emails_set: 0 })],
+  ["POST", /^\/api\/admin\/users\/profile$/, (m, b) => {
+    const all = users(); if (all[b.id]) all[b.id].profile = b.profile; store("navtark_demo_users", all);
+    return { users: Object.entries(all).map(([id, v]) => ({ id, ...v })) };
+  }],
+];
+
 // The Setup tab's profile per user, kept in this browser (the app keeps it on the server, backend/profile.py).
 // When the preview's sign-in has a user, their sign-up choice of retail or institutional wins (locked).
 const readLS = (k, d) => { try { return JSON.parse(localStorage.getItem(k) || "null") ?? d; } catch (e) { return d; } };
@@ -520,7 +568,12 @@ const routes = [
 export async function mockApi(path, method = "GET", body = {}) {
   await ready;
   const u = new URL(path, "https://x");
-  for (const [mth, re, fn] of routes) {
+  if (!u.pathname.startsWith("/api/auth/")) {
+    if (!me()) throw new Error("Please sign in first.");
+    if (me().role !== "admin" && ADMIN_ONLY.some(([mth, re]) => mth === method && re.test(u.pathname)))
+      throw new Error("Only admins can do this. Ask Aditya, Geetanjali or Karan.");
+  }
+  for (const [mth, re, fn] of [...authRoutes, ...routes]) {
     const m = u.pathname.match(re);
     if (m && mth === method) {
       try { return clone(await fn(m, body || {}, u.searchParams)); }
