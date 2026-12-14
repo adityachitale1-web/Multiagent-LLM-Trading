@@ -36,6 +36,8 @@ from langgraph.checkpoint.memory import InMemorySaver  # noqa: E402
 from langgraph.graph import END, START, StateGraph  # noqa: E402
 
 from . import agents, audit, guardrails, indicators, knowledge, risk  # noqa: E402
+from .ml import MODELS  # noqa: E402
+from .ml import registry as ml  # noqa: E402
 from .econ_calendar import CALENDAR  # noqa: E402
 from .broker import BROKER, BrokerError
 from .feed import FEED, TIMEFRAMES
@@ -114,7 +116,8 @@ def build(desk, checkpointer="memory"):
             return {"market": market, "tf": tf, "trigger": s.get("trigger") or "manual", "enough": False, "path": ["frame"]}
         price = float(df_all["close"].iloc[-1])
         acct = await asyncio.to_thread(BROKER.snapshot, desk.name)
-        desk._work[s["market"]] = {"m": m, "df": df, "df_all": df_all, "acct": acct}
+        desk._work[s["market"]] = {"m": m, "df": df, "df_all": df_all, "acct": acct,
+                                   "models": await load_models(m, tf, df, src)}
         await desk.say("COS", f"New {tf} bar on {m.name} at {price:,.{m.decimals}f}"
                               f"{' (demo data)' if src == 'demo' else ''}. "
                        + ("Analysts, your reads please." if hybrid else "QUANT, run the strategies."),
@@ -123,6 +126,39 @@ def build(desk, checkpointer="memory"):
                           "enough": True, "bar_time": int(df["time"].iloc[-1]), "price": price, "source": src,
                           "snapshot": indicators.snapshot(df), "path": ["frame"],
                           "position": next((p for p in acct["positions"] if p["market"] == s["market"]), None)})
+
+    async def load_models(m, tf, df, src) -> dict | None:
+        """The trained models for this market and timeframe, if any is switched on (trains them on first use)."""
+        on = {k for k, v in (desk.settings.get("models") or {}).items() if v}
+        if not on:
+            return None
+        if not MODELS.fresh(MODELS.cached(m.id, tf), src, tf):
+            await desk.say("QUANT", f"Training the models for {m.name} {tf} on {len(df)} closed bars of "
+                                    f"{'demo' if src == 'demo' else src} history: XGBoost, LSTM, then the RL weights for COS.",
+                           to="COS", kind="analysis")
+        try:
+            b = await asyncio.to_thread(MODELS.get, m.id, tf, df, src, m.asset_class, list(desk.settings["strategies"]))
+        except Exception as e:      # a model problem never stops the desk: it falls back to the rules
+            audit.record("model_error", "ML", {"market": m.id, "tf": tf, "error": f"{type(e).__name__}: {e}"})
+            return None
+        if b is None:
+            audit.record("model_skip", "ML", {"market": m.id, "tf": tf, "reason": f"only {len(df)} bars, need {ml.MIN_BARS}"})
+            return None
+        return {"bundle": b, "on": on}
+
+    def model_call(s, kind: str, actor: str, fn):
+        """Run one model on the latest closed bar and write the call to the audit log."""
+        mods = work(s).get("models")
+        if not mods or kind not in mods["on"]:
+            return None
+        try:
+            sig = fn(mods["bundle"], work(s)["df"])
+        except Exception as e:
+            audit.record("model_error", actor, {"model": kind, "market": s["market"], "error": f"{type(e).__name__}: {e}"})
+            return None
+        if sig:
+            audit.record("model", actor, {**sig, "market": s["market"], "tf": s["tf"]})
+        return sig
 
     def after_frame(s: CycleState):
         if not s.get("enough"):
@@ -144,6 +180,9 @@ def build(desk, checkpointer="memory"):
                 row.update(yours=True, words=(st.user_text or st.description or "")[:300],
                            rules={k: getattr(st, k) for k in ("long_entry", "long_exit", "short_entry", "short_exit") if getattr(st, k)})
             rows.append(row)
+        sig = await asyncio.to_thread(model_call, s, "xgb", "QUANT", ml.xgb_signal)
+        if sig:
+            rows.append({"id": "xgb", "name": "XGBoost model", "target": sig["score"], "model": "xgb", "signal": sig})
         q = agents.quant_view(rows)
         desk.state("QUANT", "done", f"{q.score:+.2f}", q.say[:80])
         return json_safe({"quant": q.to_dict(), "strategies": rows, "path": ["quant"]})
@@ -155,7 +194,8 @@ def build(desk, checkpointer="memory"):
 
     async def tech(s: CycleState) -> dict:
         desk.state("TECH", "working", "", "analysing")
-        v = await agents.technical(work(s)["m"], s["snapshot"], s["tf"])
+        sig = await asyncio.to_thread(model_call, s, "lstm", "TECH", ml.lstm_signal)
+        v = await agents.technical(work(s)["m"], s["snapshot"], s["tf"], lstm=sig)
         return json_safe({"analysts": [v.to_dict()], "path": ["tech"]})
 
     async def news(s: CycleState) -> dict:
@@ -250,9 +290,16 @@ def build(desk, checkpointer="memory"):
         m = work(s)["m"]
         near = [e for e in CALENDAR.events(time.time() - 3600, time.time() + 2 * 86400) if m.id in e["markets"]]
         kb = await asyncio.to_thread(knowledge.evidence_for, m, near)
+        mods = work(s).get("models")
+        learned = ml.rl_weights(mods["bundle"]) if mods and "rl" in mods["on"] and hybrid else None
         call = await agents.cos_decide(m, views(s), view(s["quant"]), s.get("debate") or dict(NO_DEBATE),
                                        desk.settings["weights"], s.get("position"), desk.name,
-                                       trader=[r for r in s["strategies"] if r.get("yours")], knowledge=kb)
+                                       trader=[r for r in s["strategies"] if r.get("yours")], knowledge=kb,
+                                       learned=learned)
+        if call.get("rl"):
+            audit.record("model", "COS", {"model": "rl", "market": s["market"], "tf": s["tf"], **call["rl"],
+                                          "trained_until": mods["bundle"]["meta"]["history"][1],
+                                          "source": mods["bundle"]["meta"]["source"]})
         call["knowledge"] = [{k: v for k, v in x.items() if k != "text"} for x in kb]
         call["events_ahead"] = [{"title": e["title"], "time": e["time"], "currency": e["currency"]} for e in near[:3]]
         desk.state("COS", "done", call["action"].upper(), call["say"][:80])

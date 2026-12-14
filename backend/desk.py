@@ -35,6 +35,7 @@ from .econ_calendar import CALENDAR
 from .feed import FEED
 from .graph import json_safe as _json_safe
 from .markets import BY_ID, get
+from .ml import KINDS as MODEL_KINDS, default_on as models_default_on
 
 log = logging.getLogger(__name__)
 KEEP_CYCLES = 30
@@ -60,6 +61,7 @@ DEFAULT_SETTINGS = {
     "card_ttl_min": 30,              # a trade card expires after this many minutes
     "max_card_drift_pct": 0.5,       # Execute is refused if the price moved more than this since the card
     "guardrails": dict(guardrails.DEFAULTS),
+    "models": {k: models_default_on() for k in MODEL_KINDS},   # XGBoost in QUANT, LSTM in TECH, RL weights in COS
 }
 
 

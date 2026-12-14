@@ -19,6 +19,7 @@ os.environ["NAVTARK_SHARED_ENV"] = "0"
 os.environ["NAVTARK_DATA_DIR"] = tempfile.mkdtemp()
 os.environ["LANGSMITH_TRACING"] = "false"
 os.environ["ECON_CALENDAR_FEED"] = "0"
+os.environ["NAVTARK_MODELS"] = "on"            # the hybrid desk runs with XGBoost, the LSTM and the RL weights
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 from fastapi.testclient import TestClient  # noqa: E402
@@ -52,6 +53,7 @@ def main(out: str) -> None:
         "journal": get("/api/journal?limit=100"), "weekly": get("/api/journal/weekly"),
         "calendar": get("/api/calendar?days=60"), "pairs": get("/api/correlation/pairs?window=20"),
         "matrix": get("/api/correlation/matrix?window=60"), "knowledge": get("/api/knowledge"), "routing": get("/api/routing"),
+        "models": get("/api/models"),
     }
     rec["verify"]["file"] = "recorded in the app"
     rec["cycles"] = {}
