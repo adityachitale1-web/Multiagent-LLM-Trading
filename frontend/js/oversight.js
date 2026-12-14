@@ -27,6 +27,57 @@ pre.json{white-space:pre-wrap;word-break:break-word;font-size:11px;max-height:60
 .chain{font-family:ui-monospace,monospace;font-size:10px;color:#8b90b8}
 `;
 
+// In the Claude preview there is no server: the Oversight data comes from a recording of the real
+// backend (preview/record_oversight.py, data_oversight.json) and changes stay in this browser tab.
+// Executing a trade card places a real paper order on the preview's own broker.
+let REC = null;
+async function previewCall(path, opts = {}) {
+  REC = REC || (await (await fetch("data_oversight.json")).json());
+  const u = new URL(path, "https://x"), p = u.pathname, q = u.searchParams, method = opts.method || "GET", body = opts.body || {};
+  const deskOf = (n) => REC.desks[n] || REC.desks.hybrid;
+  let m;
+  if ((m = p.match(/^\/api\/desk\/(\w+)\/cards\/(\w+)\/(execute|dismiss)$/))) {
+    const c = REC.cards[m[1]].open.find((x) => x.id === m[2]);
+    if (!c) throw new Error("This card is no longer open.");
+    REC.cards[m[1]].open = REC.cards[m[1]].open.filter((x) => x !== c);
+    if (m[3] === "dismiss") { c.status = "dismissed"; REC.cards[m[1]].closed.unshift(c); return c; }
+    const fill = await api("/api/orders", { method: "POST", body: { account: m[1], market: c.market, side: c.side, qty: c.qty, type: "market", leverage: c.leverage, stop: c.stop, take_profit: c.take_profit } });
+    Object.assign(c, { status: "executed", fill_price: fill.price, slippage_bps: (fill.price / c.price - 1) * 1e4 * (c.side === "buy" ? 1 : -1) });
+    REC.cards[m[1]].closed.unshift(c);
+    return { card: c, fill };
+  }
+  if ((m = p.match(/^\/api\/desk\/(\w+)\/cards$/))) return REC.cards[m[1]];
+  if ((m = p.match(/^\/api\/desk\/(\w+)\/votes$/))) return REC.votes[m[1]];
+  if ((m = p.match(/^\/api\/desk\/(\w+)\/settings$/))) {
+    const d = deskOf(m[1]);
+    if (body.mode) d.settings.mode = body.mode;
+    if (body.daily_loss_limit != null) d.settings.daily_loss_limit = body.daily_loss_limit;
+    if (body.guardrails) d.settings.guardrails = { ...d.settings.guardrails, ...body.guardrails };
+    return d;
+  }
+  if ((m = p.match(/^\/api\/desk\/(\w+)$/))) return deskOf(m[1]);
+  if (p === "/api/audit") {
+    const k = q.get("kind"), c = q.get("cycle");
+    return { entries: REC.audit.filter((e) => (!k || e.kind === k) && (!c || e.cycle === c)).slice(0, +(q.get("limit") || 300)) };
+  }
+  if ((m = p.match(/^\/api\/audit\/cycle\/(.+)$/))) return REC.cycles[decodeURIComponent(m[1])] || { entries: [], summary: {} };
+  if (p === "/api/knowledge/search") {
+    const words = (q.get("q") || "").toLowerCase().split(/\W+/).filter((w) => w.length > 2);
+    const hits = REC.knowledge.passages.map((x) => ({ ...x, score: +(words.filter((w) => (x.title + " " + x.text).toLowerCase().includes(w)).length / (words.length || 1)).toFixed(3) }))
+      .filter((x) => x.score > 0).sort((a, b) => b.score - a.score).slice(0, 5);
+    return { hits };
+  }
+  if (p === "/api/knowledge" && method === "POST") {
+    if (!body.title || (body.text || "").length < 20) throw new Error("give a title and at least a sentence of text");
+    REC.knowledge.passages.push({ ...body, id: "p" + Date.now(), added: Date.now() / 1000, doc: "Added in the app" }); return {};
+  }
+  if ((m = p.match(/^\/api\/knowledge\/(\w+)$/)) && method === "DELETE") { REC.knowledge.passages = REC.knowledge.passages.filter((x) => x.id !== m[1]); return {}; }
+  const key = { "/api/audit/verify": "verify", "/api/audit/stats": "stats", "/api/journal": "journal", "/api/journal/weekly": "weekly",
+    "/api/calendar": "calendar", "/api/correlation/pairs": "pairs", "/api/correlation/matrix": "matrix", "/api/knowledge": "knowledge", "/api/routing": "routing" }[p];
+  if (key) return REC[key];
+  throw new Error(`Not available in the preview: ${p}`);
+}
+const call = isPreview ? previewCall : api;
 const left = (ts) => { const m = Math.round((ts - Date.now() / 1000) / 60); return m > 0 ? `expires in ${m} min` : "expired"; };
 const TABS = [["exec", "Execution & guardrails"], ["votes", "Agent votes"], ["audit", "Audit log"], ["journal", "Journal"],
   ["macro", "Calendar & correlations"], ["knowledge", "Knowledge base"], ["routing", "Model routing"]];
@@ -36,10 +87,6 @@ export async function renderOversight(view, arg) {
   const tab = TABS.some(([k]) => k === arg) ? arg : "exec";
   view.innerHTML = `<div class="ov-tabs">${TABS.map(([k, t]) => `<a class="btn ${k === tab ? "primary" : ""}" href="#oversight/${k}">${t}</a>`).join("")}</div><div id="ov"></div>`;
   const el = $("#ov", view);
-  if (isPreview) {
-    el.innerHTML = `<div class="notice">Oversight needs the app's server (audit log, trade cards, journal, calendar and knowledge base live there). Run <b>python run.py</b> on your computer and open http://127.0.0.1:8000/#oversight.</div>`;
-    return null;
-  }
   const fns = { exec: execTab, votes: votesTab, audit: auditTab, journal: journalTab, macro: macroTab, knowledge: knowledgeTab, routing: routingTab };
   return (await fns[tab](el)) || null;
 }
@@ -57,7 +104,7 @@ const finalTxt = (v) => `Consensus <b>${v.consensus}</b> (weighted ${signed(v.we
 async function execTab(el) {
   let desk = sessionStorage.getItem("ov-desk") || "hybrid";
   async function draw() {
-    const [d, cards] = await Promise.all([api(`/api/desk/${desk}`), api(`/api/desk/${desk}/cards`)]);
+    const [d, cards] = await Promise.all([call(`/api/desk/${desk}`), call(`/api/desk/${desk}/cards`)]);
     const g = d.settings.guardrails || {}, mode = d.settings.mode || "autonomous";
     const allowed = new Set(g.allowed_markets?.length ? g.allowed_markets : d.settings.markets);
     el.innerHTML = `<div class="ov-grid"><div>
@@ -100,16 +147,16 @@ async function execTab(el) {
     </div></div>`;
     $("#ov-desk", el).onchange = (e) => { desk = e.target.value; sessionStorage.setItem("ov-desk", desk); draw(); };
     $$("[data-mode]", el).forEach((b) => (b.onclick = async () => {
-      await api(`/api/desk/${desk}/settings`, { method: "POST", body: { mode: b.dataset.mode } });
+      await call(`/api/desk/${desk}/settings`, { method: "POST", body: { mode: b.dataset.mode } });
       toast(b.dataset.mode === "copilot" ? "Co-pilot mode: trades wait for your click" : "Autonomous mode: trades fill within your guardrails"); draw();
     }));
     $$("[data-exec]", el).forEach((b) => (b.onclick = async () => {
       b.disabled = true;
-      try { const r = await api(`/api/desk/${desk}/cards/${b.dataset.exec}/execute`, { method: "POST" }); toast(`Filled at ${num(r.fill.price, 4)} (paper)`); }
+      try { const r = await call(`/api/desk/${desk}/cards/${b.dataset.exec}/execute`, { method: "POST" }); toast(`Filled at ${num(r.fill.price, 4)} (paper)`); }
       catch (e) { toast(e.message, true); }
       draw();
     }));
-    $$("[data-dismiss]", el).forEach((b) => (b.onclick = async () => { await api(`/api/desk/${desk}/cards/${b.dataset.dismiss}/dismiss`, { method: "POST", body: {} }); draw(); }));
+    $$("[data-dismiss]", el).forEach((b) => (b.onclick = async () => { await call(`/api/desk/${desk}/cards/${b.dataset.dismiss}/dismiss`, { method: "POST", body: {} }); draw(); }));
     $("#g-save", el).onclick = async () => {
       const s0 = $("#g-s0", el).value, s1 = $("#g-s1", el).value;
       const body = { daily_loss_limit: +$("#g-loss", el).value, guardrails: {
@@ -118,7 +165,7 @@ async function execTab(el) {
         event_stop_widen: +$("#g-wid", el).value, event_before_min: +$("#g-b", el).value, event_after_min: +$("#g-a", el).value,
         correlation_limit: +$("#g-corr", el).value } };
       if (!body.guardrails.allowed_markets.length) return toast("Allow at least one market", true);
-      try { await api(`/api/desk/${desk}/settings`, { method: "POST", body }); toast("Guardrails saved (logged in the audit trail)"); draw(); }
+      try { await call(`/api/desk/${desk}/settings`, { method: "POST", body }); toast("Guardrails saved (logged in the audit trail)"); draw(); }
       catch (e) { toast(e.message, true); }
     };
   }
@@ -146,7 +193,7 @@ async function execTab(el) {
 async function votesTab(el) {
   let desk = sessionStorage.getItem("ov-desk") || "hybrid";
   async function draw() {
-    const r = await api(`/api/desk/${desk}/votes?limit=25`);
+    const r = await call(`/api/desk/${desk}/votes?limit=25`);
     el.innerHTML = `<div class="panel"><div class="panel-h">Agent debate vs consensus <span class="sub">live: every decision, how each agent voted, and where COS landed</span>
       <span style="flex:1"></span><select id="ov-desk">${["hybrid", "algo"].map((n) => `<option value="${n}" ${n === desk ? "selected" : ""}>${n === "hybrid" ? "Hybrid desk" : "Algorithmic desk"}</option>`).join("")}</select></div>
       <div class="panel-b" id="ov-feed">${r.decisions.map(row).join("") || `<div class="empty">No decisions with votes yet. Press Run now on the AI Desk.</div>`}</div></div>
@@ -169,7 +216,7 @@ async function votesTab(el) {
 
 // ------------------------------------------------------------------ audit log
 async function auditTab(el) {
-  const [ver, st] = await Promise.all([api("/api/audit/verify"), api("/api/audit/stats")]);
+  const [ver, st] = await Promise.all([call("/api/audit/verify"), call("/api/audit/stats")]);
   const kinds = ["", "cycle", "node", "llm_call", "tool_call", "guardrail", "broker", "human", "settings", "journal"];
   el.innerHTML = `<div class="ov-grid"><div>
     <div class="panel"><div class="panel-h">Audit log <span class="sub">append-only, hash-chained</span><span style="flex:1"></span>
@@ -218,18 +265,18 @@ async function auditTab(el) {
   let rows = [];
   async function load() {
     const k = $("#a-kind", el).value, c = $("#a-cycle", el).value.trim();
-    rows = (await api(`/api/audit?limit=300${k ? `&kind=${k}` : ""}${c ? `&cycle=${encodeURIComponent(c)}` : ""}`)).entries;
+    rows = (await call(`/api/audit?limit=300${k ? `&kind=${k}` : ""}${c ? `&cycle=${encodeURIComponent(c)}` : ""}`)).entries;
     $("#a-rows", el).innerHTML = rows.length ? rowsHtml(rows) : `<tr><td class="empty">No entries.</td></tr>`;
     $$("#a-rows tr[data-seq]", el).forEach((tr) => (tr.onclick = () => showEntry(rows.find((x) => x.seq === +tr.dataset.seq))));
   }
   $("#a-kind", el).onchange = load;
   $("#a-cycle", el).onchange = load;
-  const decs = (await Promise.all(["hybrid", "algo"].map((n) => api(`/api/desk/${n}`).then((d) => d.decisions.map((x) => ({ ...x, desk: n })))))).flat()
+  const decs = (await Promise.all(["hybrid", "algo"].map((n) => call(`/api/desk/${n}`).then((d) => d.decisions.map((x) => ({ ...x, desk: n })))))).flat()
     .filter((d) => d.cycle).sort((a, b) => b.time - a.time);
   $("#a-dec", el).innerHTML += decs.map((d, i) => `<option value="${i}">${d.desk} · ${esc(d.market)} · ${timeStr(d.time)} · ${d.action.toUpperCase()}</option>`).join("");
   $("#a-dec", el).onchange = async (ev) => {
     const d = decs[+ev.target.value]; if (!d) return;
-    const r = await api(`/api/audit/cycle/${encodeURIComponent(d.cycle)}`), s = r.summary;
+    const r = await call(`/api/audit/cycle/${encodeURIComponent(d.cycle)}`), s = r.summary;
     $("#a-trace", el).innerHTML = `<div class="kv">Entries<b>#${s.first_seq} – #${s.last_seq} (${s.entries})</b></div>
       <div class="kv">Graph path<b>${s.nodes.map(esc).join(" → ")}</b></div>
       <div class="kv">Model calls<b>${s.llm_calls} · ${s.models.map(esc).join(", ") || "offline rules"} · $${num(s.llm_cost_usd, 5)}</b></div>
@@ -243,7 +290,7 @@ async function auditTab(el) {
 
 // ------------------------------------------------------------------ journal
 async function journalTab(el) {
-  const [w, j] = await Promise.all([api("/api/journal/weekly"), api("/api/journal?limit=100")]);
+  const [w, j] = await Promise.all([call("/api/journal/weekly"), call("/api/journal?limit=100")]);
   el.innerHTML = `<div class="panel"><div class="panel-h">Weekly performance reviews <span class="sub">written from the numbers by rules, so nothing is invented</span></div><div class="panel-b">
     ${w.weeks.map((s) => `<div class="ov-card"><div class="row1"><b>${esc(s.week)}</b><span class="pill">${esc(s.account)}</span><span style="flex:1"></span><b class="${cls(s.pnl_inr)}">${inr(s.pnl_inr)}</b></div>
       <div style="margin:6px 0">${esc(s.summary)}</div>
@@ -262,7 +309,7 @@ async function journalTab(el) {
 
 // ------------------------------------------------------------------ calendar and correlations
 async function macroTab(el) {
-  const [cal, pairs, mx] = await Promise.all([api("/api/calendar?days=60"), api("/api/correlation/pairs?window=20"), api("/api/correlation/matrix?window=60")]);
+  const [cal, pairs, mx] = await Promise.all([call("/api/calendar?days=60"), call("/api/correlation/pairs?window=20"), call("/api/correlation/matrix?window=60")]);
   const col = (v) => v == null ? "#1c2040" : v >= 0 ? `rgba(34,199,154,${Math.abs(v) * 0.8})` : `rgba(255,92,122,${Math.abs(v) * 0.8})`;
   el.innerHTML = `<div class="ov-grid"><div>
     <div class="panel"><div class="panel-h">High-impact economic calendar <span class="sub">${cal.status.feed_events ? `feed: ${cal.status.feed_events} events` : "built-in official dates" + (cal.status.feed_error ? " (feed unreachable)" : "")}</span></div>
@@ -287,7 +334,7 @@ async function macroTab(el) {
 
 // ------------------------------------------------------------------ knowledge base
 async function knowledgeTab(el) {
-  const kb = await api("/api/knowledge");
+  const kb = await call("/api/knowledge");
   el.innerHTML = `<div class="ov-grid"><div>
     <div class="panel"><div class="panel-h">Knowledge base <span class="sub">${kb.passages.length} passages · ${esc(kb.index)}</span></div><div class="panel-b">
       <input id="k-q" placeholder="Search, e.g. RBI rate decision banks" style="width:100%"><div id="k-hits" style="margin-top:8px"></div>
@@ -306,21 +353,21 @@ async function knowledgeTab(el) {
     </div></div></div></div>`;
   const search = async () => {
     const q = $("#k-q", el).value.trim(); if (!q) return ($("#k-hits", el).innerHTML = "");
-    const r = await api(`/api/knowledge/search?q=${encodeURIComponent(q)}&k=5`);
+    const r = await call(`/api/knowledge/search?q=${encodeURIComponent(q)}&k=5`);
     $("#k-hits", el).innerHTML = r.hits.map((p) => `<div class="ov-card"><div class="row1"><b>${esc(p.title)}</b><span class="pill">${p.kind}</span><span style="flex:1"></span><span class="mono muted">similarity ${p.score}</span></div>
       <div style="font-size:13px;margin:4px 0">${esc(p.text.slice(0, 500))}</div><div class="muted" style="font-size:11px">Source: ${esc(p.source)}</div></div>`).join("") || `<div class="empty">Nothing close enough.</div>`;
   };
   $("#k-q", el).onchange = search;
   $("#k-add", el).onclick = async () => {
-    try { await api("/api/knowledge", { method: "POST", body: { title: $("#k-t", el).value, kind: $("#k-kind", el).value, source: $("#k-s", el).value, text: $("#k-x", el).value } });
+    try { await call("/api/knowledge", { method: "POST", body: { title: $("#k-t", el).value, kind: $("#k-kind", el).value, source: $("#k-s", el).value, text: $("#k-x", el).value } });
       toast("Added. The desk can now retrieve it."); knowledgeTab(el); } catch (e) { toast(e.message, true); }
   };
-  $$("[data-del]", el).forEach((b) => (b.onclick = async () => { await api(`/api/knowledge/${b.dataset.del}`, { method: "DELETE" }); knowledgeTab(el); }));
+  $$("[data-del]", el).forEach((b) => (b.onclick = async () => { await call(`/api/knowledge/${b.dataset.del}`, { method: "DELETE" }); knowledgeTab(el); }));
 }
 
 // ------------------------------------------------------------------ routing
 async function routingTab(el) {
-  const r = await api("/api/routing");
+  const r = await call("/api/routing");
   el.innerHTML = `<div class="panel"><div class="panel-h">Latency and cost routing</div><div class="panel-b">
     <p>${esc(r.why)}</p>
     <table class="t"><tr><th>Agent</th><th>Provider</th><th>Tier</th><th>Model</th><th>Price (USD / M tokens, in / out)</th></tr>
