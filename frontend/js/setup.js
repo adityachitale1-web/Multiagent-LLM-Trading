@@ -9,39 +9,41 @@ import { PROFILES, FEATURES, profile, can, saveProfile } from "./profile.js";
 
 // ---------------------------------------------------------------- the goals quiz
 export const QUESTIONS = [
-  { id: "goal", q: "What do you most want from trading?", options: [
-    ["growth", "Grow my capital fast", "I accept bigger swings for bigger gains"],
-    ["steady", "Steady growth", "Beat a fixed deposit or the index without wild swings"],
-    ["protect", "Protect capital", "Hedge or diversify what I already hold; losing little matters most"],
-    ["active", "Active short-term income", "Many small trades within the day or week"]] },
-  { id: "horizon", q: "How long do you usually hold a trade?", options: [
-    ["intraday", "Within the day", "In and out before the close"],
-    ["swing", "A few days to a few weeks", "Swing trades"],
-    ["position", "Weeks to months", "Position trades that ride a trend"]] },
-  { id: "drawdown", q: "What is the largest drawdown (fall from your account's peak) you could live with before you would stop?", options: [
-    ["5", "About 5%", "Small dips only"], ["10", "About 10%", "A normal bad month"],
-    ["20", "About 20%", "A rough quarter"], ["30", "30% or more", "I can sit through deep falls"]] },
-  { id: "markets", q: "Which markets do you want to trade?", multi: true, options: [
-    ["equities", "Stocks and indices", "NSE stocks, NIFTY and BANKNIFTY"],
-    ["commodities", "Commodities", "MCX gold, silver, crude oil"],
-    ["forex", "Currencies", "NSE USD/INR and other rupee pairs"]] },
-  { id: "style", q: "Which idea sounds most like how you think markets work?", options: [
-    ["trend", "Trends persist", "Buy what is going up, sell what is going down"],
-    ["reversion", "Prices snap back", "Buy sharp dips, sell sharp spikes"],
-    ["breakout", "Big moves start with a breakout", "Trade when price leaves its recent range"],
-    ["unsure", "Not sure", "Pick what the research supports"]] },
-  { id: "experience", q: "How much trading experience do you have?", options: [
-    ["new", "New", "Less than a year"], ["some", "Some", "One to three years"], ["pro", "Professional", "I trade or manage money for a living"]] },
-  { id: "involvement", q: "How involved do you want to be?", options: [
-    ["signals", "Give me signals, I decide", "The desk suggests, I place the trades myself"],
-    ["auto", "Let the desk trade for me", "Paper money only: the desk opens and closes trades on its own"]] },
-  { id: "watch", q: "How many markets do you want to watch at once?", options: [
-    ["few", "Two or three (Recommended)", "Focus: easier to follow every call"], ["handful", "About six", "A small basket"], ["all", "As many as possible", "Broad diversification"]] },
-  { id: "own", q: "Do you already have your own strategy?", options: [
-    ["none", "No", "Recommend strategies for me"],
-    ["words", "Yes, as an idea in words", "I can describe it, but have no exact rules"],
-    ["rules", "Yes, with exact rules", "Entry and exit conditions I already use"],
-    ["saved", "Yes, already saved in Navtark", "It is on the Strategies page"]] },
+  { id: "goal", q: "What is your primary investment objective?", options: [
+    ["growth", "Capital growth", "Maximise long-term returns; higher volatility is acceptable"],
+    ["steady", "Balanced growth", "Outperform fixed deposits or the benchmark index with moderate volatility"],
+    ["protect", "Capital preservation", "Limit losses and hedge or diversify existing holdings"],
+    ["active", "Active trading income", "Generate returns from frequent short-term positions"]] },
+  { id: "horizon", q: "What is your typical holding period?", options: [
+    ["intraday", "Intraday", "Positions are opened and closed within the same session"],
+    ["swing", "Short to medium term", "Several days to a few weeks (swing trading)"],
+    ["position", "Medium to long term", "Several weeks to months (position trading)"]] },
+  { id: "drawdown", q: "What is the maximum drawdown (peak-to-trough decline in portfolio value) you are prepared to tolerate before reducing risk?", options: [
+    ["5", "Up to 5%", "Very low risk tolerance"], ["10", "Up to 10%", "Low to moderate risk tolerance"],
+    ["20", "Up to 20%", "Moderate to high risk tolerance"], ["30", "30% or more", "High risk tolerance"]] },
+  { id: "markets", q: "Which asset classes do you intend to trade?", multi: true, options: [
+    ["equities", "Equities", "NSE-listed stocks and indices such as NIFTY 50 and BANK NIFTY"],
+    ["commodities", "Commodities", "MCX futures: gold, silver, crude oil and others"],
+    ["forex", "Currencies", "NSE currency futures, including USD/INR and other rupee pairs"]] },
+  { id: "style", q: "Which market view best reflects your investment approach?", options: [
+    ["trend", "Momentum / trend following", "Prices that are rising tend to keep rising, and falling prices tend to keep falling"],
+    ["reversion", "Mean reversion", "Prices that move sharply away from their average tend to revert to it"],
+    ["breakout", "Breakout", "Significant moves begin when price breaks out of its recent trading range"],
+    ["unsure", "No strong view", "Prefer strategies supported by published research"]] },
+  { id: "experience", q: "How would you describe your trading experience?", options: [
+    ["new", "Beginner", "Less than one year of active trading"], ["some", "Intermediate", "One to three years of active trading"],
+    ["pro", "Professional", "Trade or manage capital in a professional capacity"]] },
+  { id: "involvement", q: "What level of automation do you prefer?", options: [
+    ["signals", "Decision support", "The desk provides signals and rationale; I execute trades myself"],
+    ["auto", "Automated execution", "The desk opens and closes positions on its own (paper trading only)"]] },
+  { id: "watch", q: "How many instruments do you intend to monitor at one time?", options: [
+    ["few", "Two to three (Recommended)", "A concentrated watchlist allows every signal to be reviewed"],
+    ["handful", "Four to six", "A small, diversified basket"], ["all", "Seven or more", "Broad diversification across instruments"]] },
+  { id: "own", q: "Do you currently follow a trading strategy of your own?", options: [
+    ["none", "No", "Recommend suitable strategies for me"],
+    ["words", "Yes, defined conceptually", "I can describe it, but have not formalised entry and exit rules"],
+    ["rules", "Yes, with defined rules", "I have explicit entry and exit criteria"],
+    ["saved", "Yes, already saved in Navtark", "It is available on the Strategies page"]] },
 ];
 
 // The strategies the quiz picks from: the three research defaults and the ready-made templates.
@@ -122,19 +124,19 @@ function score(answers, kind, list) {
   return list.map((c) => {
     let s = 0; const why = [];
     const add = (pts, text) => { s += pts; if (pts > 0 && text) why.push(text); };
-    if (a.style === c.style) add(3, `matches your view that ${{ trend: "trends persist", reversion: "prices snap back", breakout: "big moves start with a breakout" }[c.style]}`);
-    else if (a.style === c.also) add(1.5, "partly matches your view of markets");
+    if (a.style === c.style) add(3, `consistent with your ${{ trend: "momentum / trend-following", reversion: "mean-reversion", breakout: "breakout" }[c.style]} view`);
+    else if (a.style === c.also) add(1.5, "partly consistent with your market view");
     else if (a.style === "unsure" && c.evidence) add(2, "backed by published research");
-    if (a.horizon) c.horizons.includes(a.horizon) ? add(2, `fits ${{ intraday: "intraday trading", swing: "holding for days to weeks", position: "holding for weeks to months" }[a.horizon]}`) : add(a.horizon === "position" && c.horizons[0] === "intraday" ? -4 : -2);
-    if (dd <= 10) add(c.risk === "calm" ? 1.5 : c.risk === "wild" ? -1.5 : 0, "keeps swings small for your risk limit");
-    if (dd >= 30 && c.risk === "wild") add(1, "you can sit through the deeper falls it brings");
-    if (a.goal === "growth" && c.style !== "reversion") add(1, "aims to ride large moves for growth");
-    if (a.goal === "steady" && c.evidence) add(1, "a long, steady record");
-    if (a.goal === "protect") add(c.risk === "calm" ? 1.5 : c.evidence ? 0.5 : 0, "favours small, controlled losses");
-    if (a.goal === "active" && c.horizons.includes("intraday")) add(1.5, "trades often");
-    if (a.experience === "new") add(c.level === "simple" ? 1 : -1, "simple to follow");
+    if (a.horizon) c.horizons.includes(a.horizon) ? add(2, `suited to ${{ intraday: "an intraday", swing: "a short-to-medium-term", position: "a medium-to-long-term" }[a.horizon]} holding period`) : add(a.horizon === "position" && c.horizons[0] === "intraday" ? -4 : -2);
+    if (dd <= 10) add(c.risk === "calm" ? 1.5 : c.risk === "wild" ? -1.5 : 0, "keeps volatility within your drawdown limit");
+    if (dd >= 30 && c.risk === "wild") add(1, "suited to your tolerance for deeper drawdowns");
+    if (a.goal === "growth" && c.style !== "reversion") add(1, "targets large moves, in line with a growth objective");
+    if (a.goal === "steady" && c.evidence) add(1, "long and consistent track record");
+    if (a.goal === "protect") add(c.risk === "calm" ? 1.5 : c.evidence ? 0.5 : 0, "prioritises small, controlled losses");
+    if (a.goal === "active" && c.horizons.includes("intraday")) add(1.5, "high trading frequency, suited to active income");
+    if (a.experience === "new") add(c.level === "simple" ? 1 : -1, "straightforward rules, suited to newer traders");
     if (a.experience === "pro" && c.level === "advanced") add(0.5);
-    if (kind === "institutional" && c.evidence) add(1.5, "easy to defend to an investment committee: peer-reviewed evidence");
+    if (kind === "institutional" && c.evidence) add(1.5, "supported by peer-reviewed evidence, suitable for investment committee review");
     if (kind === "retail" && c.level === "simple") add(0.5);
     if ((a.markets || []).length > 1 && c.cross) add(0.5, "works across asset classes");
     return { c, s, why };
@@ -169,7 +171,7 @@ export function planFor(answers, kind, markets, capital = 1000000) {
 
 // ---------------------------------------------------------------- the page
 const GUIDE = [
-  ["setup", "⚙️", "Setup", "You are here. Your profile, the goals quiz and your plan. Come back any time to retake the quiz.",
+  ["setup", "⚙️", "Setup", "You are here. Your investor profile, the investment questionnaire and your plan. You can revisit and update your answers at any time.",
     { retail: "Start here: the quiz picks strategies that suit you and sets the desk up for you.", institutional: "Record the mandate: risk budget, markets and horizon. Apply it to either desk." }],
   ["trade", "📈", "Trade", "Live charts for NSE stocks, MCX commodities and rupee currency pairs, and a paper account where you place your own orders, with stops and targets.",
     { retail: "Act on the desk's signals here, one position or several per market.", institutional: "A manual book to compare against the desks on the Results tab." }],
@@ -193,15 +195,15 @@ export async function renderSetup(view, arg) {
     <div class="panel setup-head">
       <div><h2>Welcome to Navtark</h2><div class="sub">A paper-money trading desk where nine AI agents and three research-backed algorithms trade Indian stocks, commodities and currencies, and explain every call.</div></div>
       <span style="flex:1"></span>
-      <div class="mode-tabs" id="su-tabs"><button data-t="welcome">1 · Who you are</button><button data-t="quiz">2 · Goals quiz</button><button data-t="plan">3 · Your plan</button><button data-t="guide">Dashboard guide</button></div>
+      <div class="mode-tabs" id="su-tabs"><button data-t="welcome">1 · Who you are</button><button data-t="quiz">2 · Investment questionnaire</button><button data-t="plan">3 · Your plan</button><button data-t="guide">Dashboard guide</button></div>
     </div>
     <div id="su-body"></div></div>`;
 
   const body = $("#su-body", view);
   const go = (t) => { tab = t; draw(); };
   $$("#su-tabs button", view).forEach((b) => (b.onclick = () => {
-    if (b.dataset.t !== "welcome" && b.dataset.t !== "guide" && !kind) return toast("Choose retail or institutional first", true);
-    if (b.dataset.t === "plan" && !quizDone()) return toast("Finish the goals quiz first", true);
+    if (b.dataset.t !== "welcome" && b.dataset.t !== "guide" && !kind) return toast("Please select your investor profile first", true);
+    if (b.dataset.t === "plan" && !quizDone()) return toast("Please complete the questionnaire first", true);
     go(b.dataset.t);
   }));
   const quizDone = () => QUESTIONS.every((q) => (q.multi ? (answers[q.id] || []).length : answers[q.id]));
@@ -214,8 +216,8 @@ export async function renderSetup(view, arg) {
   // ---- 1. profile
   function drawWelcome() {
     body.innerHTML = `<div class="panel panel-b">
-      <h3 style="margin-top:0">Which describes you?</h3>
-      ${p.locked ? `<p class="muted">You chose this when you signed up. An administrator can change it on the Admin page.</p>` : `<p class="muted">The dashboard changes with your answer: what you see, the risk settings you get and the strategies it suggests.</p>`}
+      <h3 style="margin-top:0">Select your investor profile</h3>
+      ${p.locked ? `<p class="muted">Your profile was selected at registration. An administrator can change it from the Admin page.</p>` : `<p class="muted">Your profile determines the features available to you, the default risk limits and the strategies recommended.</p>`}
       <div class="su-kinds">${Object.entries(PROFILES).map(([k, x]) => `<button class="su-kind ${kind === k ? "on" : ""}" data-k="${k}" ${p.locked && kind !== k ? "disabled" : ""} style="--c:${x.color}">
         <span class="su-ico">${x.icon}</span><b>${esc(x.label)}</b><small>${esc(x.blurb)}</small></button>`).join("")}</div>
       <h3>What each profile gets</h3>
@@ -223,7 +225,7 @@ export async function renderSetup(view, arg) {
         ${FEATURES.map(([f, name, help]) => `<tr><td><b>${esc(name)}</b><br><small class="muted">${esc(help)}</small></td>${Object.values(PROFILES).map((x) => `<td class="${x.features.includes(f) ? "up" : "dim"}">${x.features.includes(f) ? "✓" : f === "all_markets" ? "up to 6" : "—"}</td>`).join("")}</tr>`).join("")}
         <tr><td><b>Leverage</b><br><small class="muted">Most the desk may use per asset class (stocks / commodities / currencies)</small></td>${Object.values(PROFILES).map((x) => `<td>${x.limits ? `${x.limits.leverage.equities}x / ${x.limits.leverage.commodities}x / ${x.limits.leverage.forex}x` : "you set it"}</td>`).join("")}</tr>
       </table>
-      <div class="foot"><button class="btn" id="su-guide">Show me the dashboard first</button><button class="btn primary" id="su-next" ${kind ? "" : "disabled"}>Next: goals quiz →</button></div></div>`;
+      <div class="foot"><button class="btn" id="su-guide">View the dashboard guide</button><button class="btn primary" id="su-next" ${kind ? "" : "disabled"}>Continue to the questionnaire →</button></div></div>`;
     $$(".su-kind", body).forEach((b) => (b.onclick = async () => {
       if (p.locked) return;
       kind = b.dataset.k;
@@ -240,11 +242,11 @@ export async function renderSetup(view, arg) {
     const on = (v) => (q.multi ? (val || []).includes(v) : val === v);
     body.innerHTML = `<div class="panel panel-b su-quiz">
       <div class="su-prog"><div style="width:${((step + 1) / QUESTIONS.length) * 100}%"></div></div>
-      <div class="muted">Question ${step + 1} of ${QUESTIONS.length}${q.multi ? " · pick one or more" : ""}</div>
+      <div class="muted">Question ${step + 1} of ${QUESTIONS.length}${q.multi ? " · select all that apply" : ""}</div>
       <h3>${esc(q.q)}</h3>
       <div class="su-opts">${q.options.map(([v, label, sub]) => `<button class="su-opt ${on(v) ? "on" : ""}" data-v="${v}"><b>${esc(label)}</b><small>${esc(sub)}</small></button>`).join("")}</div>
       <div class="foot"><button class="btn" id="su-back">← Back</button><span style="flex:1"></span>
-        <button class="btn primary" id="su-fwd" ${q.multi ? ((val || []).length ? "" : "disabled") : val ? "" : "disabled"}>${step === QUESTIONS.length - 1 ? "See my plan →" : "Next →"}</button></div></div>`;
+        <button class="btn primary" id="su-fwd" ${q.multi ? ((val || []).length ? "" : "disabled") : val ? "" : "disabled"}>${step === QUESTIONS.length - 1 ? "View my plan →" : "Next →"}</button></div></div>`;
     const next = () => { if (step < QUESTIONS.length - 1) { step++; drawQuiz(); } else finish(); };
     $$(".su-opt", body).forEach((b) => (b.onclick = () => {
       if (q.multi) { const s = new Set(answers[q.id] || []); s.has(b.dataset.v) ? s.delete(b.dataset.v) : s.add(b.dataset.v); answers[q.id] = [...s]; drawQuiz(); }
@@ -260,7 +262,7 @@ export async function renderSetup(view, arg) {
 
   // ---- 3. plan
   async function drawPlan() {
-    body.innerHTML = `<div class="empty">Working out your plan…</div>`;
+    body.innerHTML = `<div class="empty">Preparing your plan…</div>`;
     const [lib, acct] = await Promise.all([api("/api/strategies"), api("/api/account/hybrid").catch(() => ({}))]);
     const { top: picks, more } = rankAll(answers, kind, lib.templates, lib.strategies);
     const extra = new Set((saved.plan?.extra || []).filter((k) => more.some((r) => r.c.key === k)));
@@ -316,7 +318,7 @@ export async function renderSetup(view, arg) {
         <span class="muted">${runsDesks ? `Apply puts these strategies and settings on the ${deskName[plan.desk]}${plan.autonomous ? " and starts it" : ""}. Paper money only; you can change anything later.`
           : "The desks are shared and run by the admins. Saving keeps this plan on your profile and adds the recommended strategies to the Strategies page, so you can test them and trade their signals on the Trade tab."}</span>
         <span style="flex:1"></span>
-        <button class="btn" id="su-retake">Retake the quiz</button>
+        <button class="btn" id="su-retake">Revise my answers</button>
         <button class="btn primary" id="su-applybtn">${runsDesks ? "Apply my plan" : "Save my plan"}</button></div>`;
 
     $$(".su-more input", body).forEach((c) => (c.onchange = () => (c.checked ? extra.add(c.dataset.k) : extra.delete(c.dataset.k))));
