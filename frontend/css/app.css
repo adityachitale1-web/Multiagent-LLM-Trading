@@ -335,3 +335,4 @@ footer { color: var(--dim); font-size: 11px; padding: 10px 18px; border-top: 1px
 @media (max-width: 900px) { .su-plan { grid-template-columns: 1fr; } }
 .badge.rec { color: var(--up); border-color: #1f7a5f; background: #0c2a22; }
 @media (max-width: 1500px) { .topbar { gap: 10px; } .brand small { display: none; } .balance-box small { white-space: nowrap; } }
+@media (max-width: 1500px) { .nav { margin-left: 0; gap: 2px; } .nav a { padding: 8px 10px; } #chip-brain { display: none; } .balance-box small { display: none; } }
