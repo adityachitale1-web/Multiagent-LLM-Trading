@@ -310,11 +310,11 @@ ${mode === "hybrid" ? `  weights θ        ${n(`LLM ${s.weights.llm} · algo ${s
   }
 
   // ------------------------------------------------------------ controls
-  // With sign-in on, every user can start, pause, stop and run the desks; changing a desk's setup is
-  // left to the admins (backend/auth.py), so say so where that button would be.
+  // With sign-in on, every user can start a desk; pausing, stopping, running a cycle and the setup are
+  // left to the admins (backend/auth.py), so say so where those buttons would be.
   if (state.user && state.user.role !== "admin") {
     $("#dk-setup").hidden = true;
-    $("#dk-strats").after(h(`<span class="dk-adminnote" title="The desks are shared by every user">🔒 Desk setup is managed by the administrators</span>`));
+    $("#dk-strats").after(h(`<span class="dk-adminnote" title="The desks are shared by every user">🔒 Pause, Stop, Run now and desk setup are managed by the administrators</span>`));
   }
   // what the profile does not include (see profile.js)
   if (!can("algo_desk")) $('#modetabs button[data-m="algo"]').hidden = true;
