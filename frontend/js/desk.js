@@ -292,7 +292,7 @@ ${mode === "hybrid" ? `  weights θ        ${n(`LLM ${s.weights.llm} · algo ${s
     $$("#modetabs button").forEach((b) => b.classList.toggle("active", b.dataset.m === mode));
     if (!can("algo_desk")) {
       $("#dk-title").textContent = "NAVTARK AI DESK · SIGNALS";
-      $("#dk-notice").textContent = (desk.status === "running" ? "The desk is trading your plan on paper. " : "Your signal feed: read COS's call and the reasons below, then trade it on the Trade tab, or press Start to let the desk paper-trade it. ") + $("#dk-notice").textContent;
+      $("#dk-notice").textContent = (desk.status === "running" ? "The desk is trading your plan on paper. " : (state.user && state.user.role !== "admin" ? "Your signal feed: read COS's call and the reasons below, then trade it on the Trade tab. " : "Your signal feed: read COS's call and the reasons below, then trade it on the Trade tab, or press Start to let the desk paper-trade it. ")) + $("#dk-notice").textContent;
     }
   }
 
