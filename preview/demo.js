@@ -396,7 +396,19 @@ async function runTest(s, b, saved) {
 const tick0 = () => sleep(20);     // let the page paint between heavy steps
 
 // ------------------------------------------------------------------ routes
+// The Setup tab's profile, kept in this browser (the app keeps it per signed-in user on the server).
+let PROFILE = null;
+try { PROFILE = JSON.parse(localStorage.getItem("navtark.preview.profile") || "null"); } catch (e) { PROFILE = null; }
+const keepProfile = () => { try { localStorage.setItem("navtark.preview.profile", JSON.stringify(PROFILE)); } catch (e) { /* storage off: keep it for this visit */ } };
+const profileOut = () => ({ user: "local", kind: PROFILE?.profile || null, locked: false, profile: PROFILE });
+
 const routes = [
+  ["GET", /^\/api\/profile$/, () => profileOut()],
+  ["PUT", /^\/api\/profile$/, (m, b) => {
+    if (!["retail", "institutional"].includes(b.profile)) fail("profile must be one of: retail, institutional");
+    PROFILE = { profile: b.profile, answers: b.answers || {}, plan: b.plan || {}, updated_at: Date.now() / 1000 }; keepProfile(); return profileOut();
+  }],
+  ["DELETE", /^\/api\/profile$/, () => { PROFILE = null; keepProfile(); return { ok: true }; }],
   ["GET", /^\/api\/markets$/, () => D.markets],
   ["GET", /^\/api\/status$/, () => ({ ...D.status, data_source: "demo", preview: true, live: false, provider: "demo", kite: { configured: false, connected: false }, upstox: { configured: false, connected: false } })],
   ["GET", /^\/api\/quotes$/, () => Object.values(Q).map((q) => ({ ...q }))],

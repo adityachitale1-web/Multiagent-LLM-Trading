@@ -1,6 +1,7 @@
 import { api, $, $$, h, esc, inr, num, pct, cls, signed, ago, timeStr, toast, onLive, latestQuotes, makeChart } from "./ui.js";
 import { state } from "./app.js";
 import { openChat } from "./chat.js";
+import { can, info as profileInfo } from "./profile.js";
 
 let mode = localStorage.getItem("navtark.desk") || "hybrid";
 
@@ -34,6 +35,8 @@ function avatar(id, color) {
 }
 
 export async function renderDesk(view) {
+  mode = localStorage.getItem("navtark.desk") || mode;   // the Setup tab may have picked a desk
+  if (!can("algo_desk")) mode = "hybrid";          // retail traders get the Hybrid desk only
   view.innerHTML = `
   <div class="panel deskhead">
     <svg width="34" height="34" viewBox="0 0 32 32"><circle cx="16" cy="16" r="15" fill="#1b1f45" stroke="#4a55b5"/><path d="M8 20 l5-6 4 3 7-8" stroke="#9d6cff" stroke-width="2.4" fill="none"/></svg>
@@ -287,6 +290,10 @@ ${mode === "hybrid" ? `  weights θ        ${n(`LLM ${s.weights.llm} · algo ${s
     $("#dk-notice").textContent = desk.busy_market ? `Working on ${desk.busy_market}…` : desk.status === "running"
       ? `Desk running: it decides on every closed ${desk.settings.timeframe} bar. Use Run now to trigger a cycle immediately.` : `Desk paused: ${desk.status_note}`;
     $$("#modetabs button").forEach((b) => b.classList.toggle("active", b.dataset.m === mode));
+    if (!can("algo_desk")) {
+      $("#dk-title").textContent = "NAVTARK AI DESK · SIGNALS";
+      $("#dk-notice").textContent = (desk.status === "running" ? "The desk is trading your plan on paper. " : "Your signal feed: read COS's call and the reasons below, then trade it on the Trade tab, or press Start to let the desk paper-trade it. ") + $("#dk-notice").textContent;
+    }
   }
 
   async function load() {
@@ -303,6 +310,9 @@ ${mode === "hybrid" ? `  weights θ        ${n(`LLM ${s.weights.llm} · algo ${s
   }
 
   // ------------------------------------------------------------ controls
+  // what the profile does not include (see profile.js)
+  if (!can("algo_desk")) $('#modetabs button[data-m="algo"]').hidden = true;
+  if (!can("decision_graph")) $("#dk-flow").hidden = true;
   $$("#modetabs button").forEach((b) => (b.onclick = () => { mode = b.dataset.m; localStorage.setItem("navtark.desk", mode); bubbles.splice(0).forEach((x) => x.remove()); $("#links").innerHTML = ""; load(); }));
   const act = (a) => async () => {
     try { desk = await api(`/api/desk/${mode}/${a}`, { method: "POST" }); roster = desk.agents; drawHeader(); if (a === "run") toast("Cycle queued for every desk market."); if (a === "stop") drawBalance(); }
@@ -326,6 +336,7 @@ ${mode === "hybrid" ? `  weights θ        ${n(`LLM ${s.weights.llm} · algo ${s
 
   function setupModal() {
     const s = JSON.parse(JSON.stringify(desk.settings));
+    const lim = profileInfo()?.limits, pro = can("portfolio_limits");   // retail: fewer markets, capped leverage, simple risk
     const bg = modal(`<h3>Desk setup · ${mode === "hybrid" ? "Hybrid" : "Algorithmic"}</h3>
       <p class="muted">${mode === "hybrid" ? "Nine agents" : "QUANT, COS, RISK and EXEC"} watch your markets on every closed bar. COS makes the call; RISK can always refuse.</p>
       <b>Markets <span class="muted" id="mcount"></span></b>
@@ -333,12 +344,13 @@ ${mode === "hybrid" ? `  weights θ        ${n(`LLM ${s.weights.llm} · algo ${s
         <div class="mgrid">${state.markets.filter((m) => m.asset_class === c).map((m) => `<button data-m="${m.id}" class="${s.markets.includes(m.id) ? "on" : ""}">${m.id}<br><small class="muted">${esc(m.name)}</small></button>`).join("")}</div>`).join("")}
       <div class="row"><span>Timeframe</span><div class="tabs" id="su-tf">${state.timeframes.map((t) => `<button class="tab ${t === s.timeframe ? "active" : ""}" data-t="${t}">${t}</button>`).join("")}</div></div>
       <div class="row"><span>Risk per trade (% of equity)</span><input type="number" step="0.1" min="0.1" max="5" id="su-risk" value="${s.risk_per_trade}"></div>
-      <div class="row"><span>Leverage: equities / commodities / forex</span><span><input type="number" min="1" max="5" id="su-le" value="${s.leverage.equities}" style="width:60px"> <input type="number" min="1" max="20" id="su-lc" value="${s.leverage.commodities}" style="width:60px"> <input type="number" min="1" max="30" id="su-lf" value="${s.leverage.forex}" style="width:60px"></span></div>
-      <div class="row"><span>Max open positions</span><input type="number" min="1" max="10" id="su-max" value="${s.max_open}"></div>
-      <div class="row"><span>Daily loss limit (₹, pauses new trades)</span><input type="number" min="1000" step="1000" id="su-loss" value="${s.daily_loss_limit}"></div>
+      ${pro ? "" : `<p class="muted">Your ${esc(profileInfo()?.label.toLowerCase() || "")} profile keeps this simple: up to ${lim.markets} markets, ${lim.max_open} open positions and leverage of at most ${lim.leverage.equities}x / ${lim.leverage.commodities}x / ${lim.leverage.forex}x. Portfolio limits and the debate settings come with the institutional profile.</p>`}
+      <div class="row" ${pro ? "" : "hidden"}><span>Leverage: equities / commodities / forex</span><span><input type="number" min="1" max="5" id="su-le" value="${s.leverage.equities}" style="width:60px"> <input type="number" min="1" max="20" id="su-lc" value="${s.leverage.commodities}" style="width:60px"> <input type="number" min="1" max="30" id="su-lf" value="${s.leverage.forex}" style="width:60px"></span></div>
+      <div class="row" ${pro ? "" : "hidden"}><span>Max open positions</span><input type="number" min="1" max="10" id="su-max" value="${s.max_open}"></div>
+      <div class="row" ${pro ? "" : "hidden"}><span>Daily loss limit (₹, pauses new trades)</span><input type="number" min="1000" step="1000" id="su-loss" value="${s.daily_loss_limit}"></div>
       <div class="row"><span>Stop (x ATR) / target (R)</span><span><input type="number" step="0.5" min="0.5" id="su-stop" value="${s.stop_atr}" style="width:70px"> <input type="number" step="0.5" min="0" id="su-tp" value="${s.take_profit_r}" style="width:70px"></span></div>
-      <div class="row"><span>Entry threshold |score|</span><input type="number" step="0.05" min="0" max="1" id="su-entry" value="${s.entry_threshold}"></div>
-      ${mode === "hybrid" ? `<div class="row"><span>Weight on LLM side θ (algo = 1 − θ)</span><input type="number" step="0.05" min="0" max="1" id="su-w" value="${s.weights.llm}"></div>
+      <div class="row" ${pro ? "" : "hidden"}><span>Entry threshold |score|</span><input type="number" step="0.05" min="0" max="1" id="su-entry" value="${s.entry_threshold}"></div>
+      ${mode === "hybrid" && pro ? `<div class="row"><span>Weight on LLM side θ (algo = 1 − θ)</span><input type="number" step="0.05" min="0" max="1" id="su-w" value="${s.weights.llm}"></div>
       <div class="row"><span>Debate: δ threshold / max rounds</span><span><input type="number" step="0.01" min="0" id="su-d" value="${s.delta_threshold}" style="width:70px"> <input type="number" min="1" max="5" id="su-r" value="${s.max_rounds}" style="width:60px"></span></div>` : ""}
       <div class="row"><span>Speech pace (0 = instant, 1 = readable)</span><input type="number" step="0.25" min="0" max="3" id="su-pace" value="${s.pace}"></div>
       <div class="foot"><button class="btn" id="su-cancel">Cancel</button><button class="btn primary" id="su-save">Save setup</button></div>`);
@@ -352,7 +364,12 @@ ${mode === "hybrid" ? `  weights θ        ${n(`LLM ${s.weights.llm} · algo ${s
       Object.assign(s, { risk_per_trade: v("#su-risk"), max_open: v("#su-max"), daily_loss_limit: v("#su-loss"), stop_atr: v("#su-stop"),
         take_profit_r: v("#su-tp"), entry_threshold: v("#su-entry"), pace: v("#su-pace"),
         leverage: { equities: v("#su-le"), commodities: v("#su-lc"), forex: v("#su-lf") } });
-      if (mode === "hybrid") Object.assign(s, { weights: { llm: v("#su-w"), algo: +(1 - v("#su-w")).toFixed(2) }, delta_threshold: v("#su-d"), max_rounds: v("#su-r") });
+      if (lim) {
+        s.leverage = Object.fromEntries(Object.entries(s.leverage).map(([k, x]) => [k, Math.min(x, lim.leverage[k] ?? x)]));
+        s.max_open = Math.min(s.max_open, lim.max_open);
+        if (s.markets.length > lim.markets) return toast(`Pick at most ${lim.markets} markets with the retail profile`, true);
+      }
+      if (mode === "hybrid" && pro) Object.assign(s, { weights: { llm: v("#su-w"), algo: +(1 - v("#su-w")).toFixed(2) }, delta_threshold: v("#su-d"), max_rounds: v("#su-r") });
       try { desk = await api(`/api/desk/${mode}/settings`, { method: "POST", body: s }); bg.remove(); toast("Setup saved"); load(); }
       catch (e) { toast(e.message, true); }
     };

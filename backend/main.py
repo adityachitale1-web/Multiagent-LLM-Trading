@@ -7,7 +7,7 @@ import logging
 from contextlib import asynccontextmanager
 from urllib.parse import parse_qs, urlsplit
 
-from fastapi import FastAPI, HTTPException, WebSocket, WebSocketDisconnect
+from fastapi import FastAPI, HTTPException, Request, WebSocket, WebSocketDisconnect
 from fastapi.responses import FileResponse, HTMLResponse, RedirectResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
@@ -21,6 +21,7 @@ from .fundamentals import get_fundamentals
 from .markets import ASSET_CLASSES, MARKETS, get
 from .news import NEWS
 from .store import STRATEGIES
+from .profile import PROFILES, account_kind, owner as profile_owner
 from .kite import KITE, KiteError
 from .upstox import UPSTOX, UpstoxError
 from .strategies import READY_TEMPLATES, SETTING_INFO, Strategy, new_rule_strategy, same_logic
@@ -346,6 +347,34 @@ async def desk_action(name: str, action: str, market: str | None = None):
         _err(ValueError("action must be start, pause, stop or run"))
     d.emit({"type": "desk_status", "status": d.status, "note": d.status_note})
     return d.public()
+
+
+# ------------------------------------------------------------------ trader profile (Setup tab)
+@app.get("/api/profile")
+def get_profile(request: Request):
+    """This user's kind (retail or institutional), goals-quiz answers and plan from the Setup tab.
+    `kind` is null until one is chosen. `locked` means the kind came from the user's account (picked at
+    sign-up), so the Setup tab shows it instead of letting the user change it there."""
+    rec, fixed = PROFILES.get(profile_owner(request)), account_kind(request)
+    return {"user": profile_owner(request), "kind": fixed or (rec or {}).get("profile"), "locked": bool(fixed), "profile": rec}
+
+
+@app.put("/api/profile")
+def put_profile(request: Request, body: dict):
+    fixed = account_kind(request)
+    if fixed:
+        body = {**body, "profile": fixed}          # the sign-up choice wins over the page
+    try:
+        rec = PROFILES.put(profile_owner(request), body)
+    except ValueError as e:
+        _err(e)
+    return {"user": profile_owner(request), "kind": rec["profile"], "locked": bool(fixed), "profile": rec}
+
+
+@app.delete("/api/profile")
+def delete_profile(request: Request):
+    PROFILES.delete(profile_owner(request))
+    return {"ok": True}
 
 
 # ------------------------------------------------------------------ strategies

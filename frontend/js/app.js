@@ -4,14 +4,17 @@ import { renderDesk } from "./desk.js";
 import { renderStrategies } from "./strategies.js";
 import { renderResults } from "./results.js";
 import { mountChat } from "./chat.js";
+import { renderSetup } from "./setup.js";
+import { loadProfile, onProfile, info as profileInfo, kind as profileKind } from "./profile.js";
 
 export const state = { markets: [], byId: {}, status: {} };
 
-const routes = { trade: renderTrade, desk: renderDesk, strategies: renderStrategies, results: renderResults };
+const routes = { setup: renderSetup, trade: renderTrade, desk: renderDesk, strategies: renderStrategies, results: renderResults };
 let cleanup = null;
 
 async function route() {
-  const [name = "trade", arg] = location.hash.replace(/^#\/?/, "").split("/").map((x) => x || undefined);
+  // no page named: a new user starts on Setup, others on their profile's home page
+  const [name = profileKind() ? profileInfo().home : "setup", arg] = location.hash.replace(/^#\/?/, "").split("/").map((x) => x || undefined);
   $$(".nav a").forEach((a) => a.classList.toggle("active", a.dataset.r === name));
   if (cleanup) { try { cleanup(); } catch (e) { console.error(e); } cleanup = null; }
   const view = $("#view");
@@ -53,6 +56,14 @@ function drawDataChip(s) {
   chip.onclick = () => { if (!live && next && s.data_source !== "demo") brokerLogin(next).catch((e) => toast(e.message, true)); };
 }
 
+// Profile chip: retail or institutional, with a link to the Setup tab.
+function drawProfileChip() {
+  const chip = $("#chip-profile"), x = profileInfo();
+  chip.hidden = false;
+  chip.textContent = x ? `${x.icon} ${x.short}` : "⚙️ Set up your profile";
+  chip.style.borderColor = x ? x.color : "";
+}
+
 (async function init() {
   const m = await api("/api/markets");
   state.markets = m.markets;
@@ -60,6 +71,10 @@ function drawDataChip(s) {
   m.markets.forEach((x) => (state.byId[x.id] = x));
   window.addEventListener("hashchange", route);
   mountChat();
+  onProfile(drawProfileChip);
+  await loadProfile();
+  // signing in (or out) can change the profile, and what each page shows depends on it
+  window.addEventListener("navtark:user", () => loadProfile().then(route));
   await refreshHeader();
   setInterval(refreshHeader, 15000);
   onLive((ev) => { if (ev.type === "data_source") refreshHeader(); });   // a broker login just finished

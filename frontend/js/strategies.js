@@ -1,6 +1,7 @@
 import { api, $, $$, h, esc, num, pct, cls, toast, makeChart, timeStr } from "./ui.js";
 import { state } from "./app.js";
 import { openChat } from "./chat.js";
+import { can } from "./profile.js";
 
 const day = (ts) => new Date(ts * 1000).toLocaleDateString([], { year: "numeric", month: "short", day: "numeric" });
 const copy = (x) => JSON.parse(JSON.stringify(x));
@@ -35,7 +36,7 @@ function stepper(el, { min, max, step, value, unit = "" }, set) {
   box.onchange = () => put(parseFloat(box.value));
 }
 
-export async function renderStrategies(view) {
+export async function renderStrategies(view, arg) {
   let data = await api("/api/strategies");
   let selId = data.strategies[0]?.id;
   let form = null;
@@ -112,7 +113,7 @@ export async function renderStrategies(view) {
         <div class="sf-row"><div class="seg sf-days"></div><button type="button" class="btn sf-run">Run test</button></div>
         <div class="sf-on">Tests on <select class="sf-mkt">${state.markets.map((m) => `<option value="${m.id}">${m.id} · ${esc(m.name)}</option>`).join("")}</select>
           <select class="sf-tf">${state.timeframes.map((t) => `<option>${t}</option>`).join("")}</select> bars</div>
-        <div class="sf-on"><label><input type="checkbox" class="sf-tune"> Let the AI tune the settings</label> <label><input type="checkbox" class="sf-wf"> Walk-forward</label> <span class="dim sf-allonly"></span></div>
+        <div class="sf-on" ${can("tuning") ? "" : "hidden"}><label><input type="checkbox" class="sf-tune"> Let the AI tune the settings</label> <label><input type="checkbox" class="sf-wf"> Walk-forward</label> <span class="dim sf-allonly"></span></div>
         <div class="sf-help">See how this strategy would have traded on past prices, after Indian trading costs, with every order filled at the next bar's open.</div>
         <div class="sf-out"></div></div></div>
       <div class="sf-foot">
@@ -325,6 +326,7 @@ export async function renderStrategies(view) {
   }
   const startNew = () => pickType((t) => openNew({ ...blank(), ...t, type: t.name }, { source: "ready" }));
   $("#newbtn").onclick = startNew;
+  if (arg === "new") { history.replaceState(null, "", "#strategies"); startNew(); }   // from the Setup tab
 
   function wordsFlow() {
     const bg = modal(`<h3>Describe your strategy</h3>
