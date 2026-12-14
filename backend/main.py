@@ -12,7 +12,7 @@ from fastapi.responses import FileResponse, HTMLResponse, RedirectResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
-from . import backtest, chat, config, llm, strategy_ai, tracing, tuner
+from . import audit, backtest, chat, config, controls, guardrails, llm, strategy_ai, tracing, tuner
 from .broker import ACCOUNTS, BROKER, BrokerError
 from .costs import round_trip_bps
 from .desk import BUS, DEFAULT_SETTINGS, DESKS, runner
@@ -38,6 +38,7 @@ async def lifespan(app: FastAPI):
 
 app = FastAPI(title="Navtark: multi-agent LLM trading desk (paper)", lifespan=lifespan)
 FRONT = config.ROOT / "frontend"
+app.include_router(controls.router)      # audit log, verified math, calendar, correlation, trade cards, journal
 
 
 def _err(e: Exception, code: int = 400):
@@ -320,6 +321,16 @@ def desk_settings(name: str, body: dict):
         _err(ValueError("bad timeframe"))
     if "strategies" in clean:
         clean["strategies"] = [s for s in clean["strategies"] if STRATEGIES.get(s)]
+    if "mode" in clean and clean["mode"] not in ("autonomous", "copilot"):
+        _err(ValueError("mode must be autonomous or copilot"))
+    if "guardrails" in clean:
+        g = {k: v for k, v in (clean["guardrails"] or {}).items() if k in guardrails.DEFAULTS}
+        for mid in g.get("allowed_markets") or []:
+            get(mid)
+        if g.get("event_action", "pause") not in ("pause", "widen", "off"):
+            _err(ValueError("event_action must be pause, widen or off"))
+        clean["guardrails"] = {**guardrails.settings_of(d.settings), **g}
+    audit.record("settings", "you", {"before": {k: d.settings.get(k) for k in clean}, "after": clean}, desk=name)
     d.settings.update(clean)
     d.last_bar.clear()
     d.save()

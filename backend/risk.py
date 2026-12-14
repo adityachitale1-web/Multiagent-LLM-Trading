@@ -13,6 +13,7 @@ from __future__ import annotations
 import datetime as dt
 from dataclasses import dataclass
 
+from . import finmath as fm
 from .feed import FEED
 from .markets import get, is_open
 
@@ -73,15 +74,17 @@ def evaluate(account: dict, market_id: str, direction: int, conviction: float, a
         reasons.append("Drawdown brake: account >15% below peak, size halved.")
         verdict = "resize"
     check("Drawdown brake", account["drawdown_pct"] > -15, f"drawdown {account['drawdown_pct']:.1f}%")
-    stop_mult = float(settings.get("stop_atr", 2.0))
-    stop_dist = stop_mult * atr
+    # every number below comes from a verified function in finmath.py (each call is in the audit log)
+    stop_mult = float(settings.get("stop_atr", 2.0)) * float(settings.get("_stop_widen", 1.0))
+    stop = fm.stop_price(price, direction, atr, stop_mult)
+    stop_dist = abs(price - stop)
     risk_inr = eq * settings["risk_per_trade"] / 100 * size_mult
-    qty = risk_inr / (stop_dist * fx)
+    qty = fm.position_size(risk_inr, price, stop, fx, m.lot)
     # cap margin per instrument (10%) and per sector (25%)
     max_margin = eq * 0.10
-    margin = qty * price * fx / lev
+    margin = fm.margin_required(qty, price, fx, lev)
     if margin > max_margin:
-        qty = max_margin * lev / (price * fx)
+        qty = fm.qty_for_margin(max_margin, price, fx, lev, m.lot)
         reasons.append("Capped at 10% of equity per instrument.")
         verdict = "resize"
     check("Instrument cap 10%", True, f"margin ₹{min(margin, max_margin):,.0f} of ₹{max_margin:,.0f}")
@@ -90,22 +93,22 @@ def evaluate(account: dict, market_id: str, direction: int, conviction: float, a
     if room <= 0:
         check("Sector cap 25%", False, f"{m.sector} already at ₹{sector_margin:,.0f}")
         return RiskDecision("veto", 0, lev, None, None, [f"{m.sector} sector already uses 25% of equity."], checks)
-    if qty * price * fx / lev > room:
-        qty = room * lev / (price * fx)
+    if fm.margin_required(qty, price, fx, lev, _log=False) > room:
+        qty = fm.qty_for_margin(room, price, fx, lev, m.lot)
         reasons.append(f"Trimmed to stay under the 25% {m.sector} sector cap.")
         verdict = "resize"
     check("Sector cap 25%", True, f"{m.sector} margin after trade within cap")
-    if qty * price * fx / lev > account["cash"] * 0.98:
-        qty = account["cash"] * 0.98 * lev / (price * fx)
+    if fm.margin_required(qty, price, fx, lev, _log=False) > account["cash"] * 0.98:
+        qty = fm.qty_for_margin(account["cash"] * 0.98, price, fx, lev, m.lot)
         reasons.append("Trimmed to available paper cash.")
         verdict = "resize"
-    # round to the instrument's lot step
-    qty = (qty // m.lot) * m.lot
     if qty <= 0:
         check("Minimum size", False, "size rounds to zero")
         return RiskDecision("veto", 0, lev, None, None, ["Position would be smaller than one lot."], checks)
-    stop = price - direction * stop_dist
-    tp = price + direction * stop_dist * float(settings.get("take_profit_r", 2.0)) if settings.get("take_profit_r") else None
+    tp = fm.take_profit_price(price, stop, float(settings["take_profit_r"])) if settings.get("take_profit_r") else None
+    check("Risk at stop", True, f"₹{fm.risk_at_stop(qty, price, stop, fx):,.0f} if the stop is hit")
+    if settings.get("_stop_widen", 1.0) > 1.0:
+        reasons.append(f"Stop widened {settings['_stop_widen']:g}x for a high-impact economic release.")
     if not reasons:
         reasons.append(f"Risking {settings['risk_per_trade'] * size_mult:.2f}% of equity with a {stop_mult:g}xATR stop.")
     return RiskDecision(verdict, qty, lev, stop, tp, reasons, checks)
