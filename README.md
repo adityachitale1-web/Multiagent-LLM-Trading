@@ -11,9 +11,10 @@ user a signal or trades a **paper** account by itself. No real money is involved
 
 | Page | What it does |
 |---|---|
+| **Setup** | The start page. Explains each part of the dashboard, asks whether you are a **retail trader** or an **institutional player** (picked at sign-up once sign-in is on), and runs a 9-question **investment questionnaire** (goal, holding period, drawdown you can bear, markets, view of markets, experience, signals or autonomous, how many markets, your own strategy). It then recommends three strategies with the reasons, desk settings to match (timeframe, risk per trade, max open positions, daily loss limit, leverage, markets) and what to do with your own strategies; **Apply my plan** puts it on a desk. Retail traders get the Hybrid desk as a signal feed with simple, capped risk settings; institutional players also get the Algorithmic desk, portfolio risk limits, the decision graph and strategy tuning. Profiles are saved per user in `data/profiles.json` (`backend/profile.py`, `GET/PUT /api/profile`); the quiz and recommendations are in `frontend/js/setup.js`, the profile features in `frontend/js/profile.js`. |
 | **Trade** | Market list (equities, commodities, forex), live candlestick chart, paper order panel (market / limit / stop, leverage, take-profit and stop-loss), positions, orders, history and news. **Ask the desk** runs the agents on the market you're looking at. |
 | **AI Desk** | Two tabs: **Hybrid** (LLM agents + algorithms) and **Algorithmic** (algorithms only). The agents sit around a table and talk in speech bubbles as they work. Agent status cards, the desk's paper balance and equity curve, the latest decision with its full debate transcript, and a `desk.py` view of every rule the desk follows. Start, Pause, Stop, Run now, Setup (markets, timeframe, risk, leverage, limits, debate settings), Strategies and **Ask Claude**. |
-| **Strategies** | The three default strategies, plus your own. **New strategy** offers four ways in: talk it through with Claude, describe it in words (the AI writes the rules), start from one of 6 ready templates, or write rules yourself. **Backtest** with Indian costs; **let the AI tune the settings** to fit your strategy to a market (train, validation, test); optional walk-forward. |
+| **Strategies** | 23 built-in strategies (trend, mean reversion, breakout, intraday), filterable by style, each with a **Best for** line, plus your own. Every strategy opens as one form: **name**, **type**, a stepper for each setting with its allowed range and a one-line explanation, **Trade** (Both, Long only, Short only), **Exits** (stop loss, take profit), **Safety** switches (skip wild markets, wait after a stop), the rules with the numbers filled in, and **Test on past data** (7, 30 or 90 days or all history, after Indian costs) with the result and chart next to it. **New strategy** starts from one of 6 ready types, from your own words, from rules you write, or from a chat with Claude. A test that makes no trades says why, for example which entry conditions never happen on the same bar. **Let the AI tune the settings** (train, validation, test) and walk-forward are still there for the full history. Save, or save and put it on a desk in one click. |
 | **Results** | Hybrid desk vs algorithmic desk vs your manual trades, all on separate paper accounts. |
 
 ![Trade page](docs/screenshots/trade.png)
@@ -125,6 +126,20 @@ Everything below is on the **Oversight** tab and in `backend/` as named.
 | **Time-series momentum**: sign of past returns over 3 lookbacks, volatility-scaled | Moskowitz, Ooi & Pedersen (2012), *Journal of Financial Economics*; Hurst, Ooi & Pedersen (2017), *Journal of Portfolio Management*: positive across 67 markets and every decade since 1880 |
 | **Short-term reversal (RSI-2)** with a 200-bar trend filter | Lehmann (1990), *QJE*; Lo & MacKinlay (1990), *Review of Financial Studies*; Connors & Alvarez (2009) |
 | **Channel breakout (Donchian)**: 55-bar entry, 20-bar exit, 2×ATR stop | The managed-futures trend rule set; same trend family as Hurst et al. (2017) |
+
+These three are on both desks by default. Twenty more built-ins sit next to them on the Strategies page,
+written in the rule language so anyone can read their exact rules (`LIBRARY` in `backend/strategies.py`):
+
+| Style | Built-ins |
+|---|---|
+| Trend | 200-day trend filter (Faber 2007), Golden cross 50/200 (Brock, Lakonishok & LeBaron 1992), EMA crossover 9/21, MACD trend (Chong & Ng 2008), ADX trend (Wilder 1978), Absolute momentum 12 months (Antonacci 2014), 52-week-high momentum (George & Hwang 2004), Trend pullback (Stochastic + ADX) |
+| Mean reversion | Bollinger mean reversion, Z-score reversion (Poterba & Summers 1988), IBS reversal (Pagonidis 2014), Double 7s (Connors & Alvarez 2009), RSI 30/70 (Wilder 1978), VWAP reversion (intraday) |
+| Breakout | Opening range breakout, ORB (Holmberg et al. 2013; Zarattini, Barbon & Aziz 2024), Previous-day high/low breakout (Crabel 1990), Keltner channel breakout, Bollinger breakout, NR7 breakout (Crabel 1990), Volume-confirmed breakout (Gervais, Kaniel & Mingelgrin 2001) |
+
+Each strategy carries a `fit` label (style, holding period, risk, level, published evidence, markets, best timeframe)
+that the Strategies page shows and the Setup quiz ranks by. Intraday ones stop opening trades at 2:30 PM IST, are flat
+by 3:15 PM IST and never trade on daily bars. The rule language gained the session helpers they need:
+`or_high(n)`, `or_low(n)`, `prev_day_high()`, `prev_day_low()`, `prev_day_close()`, `bar_of_day()` and `ist_time()`.
 
 Position sizing in RISK follows volatility-managed portfolios (Moreira & Muir (2017), *Journal of Finance*).
 
@@ -380,7 +395,7 @@ DATA_SOURCE=demo python -m pytest -q
 
 These cover look-ahead (every strategy is recomputed on data cut at random bars and must give the
 same signal), rule-language safety, NSE costs, next-bar-open fills, an offline desk cycle, the
-LLM code path with a stub model, the Ask Claude endpoint, a trader's own strategy reaching QUANT and
+LLM code path with a stub model, the words reader on a real mean-reversion description, warnings for rules that can never be true together, the Trade switch and safety switches, tests on a recent period, saving without duplicates, the Ask Claude endpoint, a trader's own strategy reaching QUANT and
 COS, several manual positions per market, the LangGraph graph (shape, parallel step, debate loop,
 RISK routing, checkpoints), the Kite and Upstox data layers against stubbed responses, LangSmith tracing and the connect script against a local stand-in server, the Studio graphs, the Streamlit build (the bridge that carries the page's API calls, the events feed, a broker login coming back to the app's address or pasted in), and (with Node installed) that the preview's JavaScript
 engine gives the same signals and backtests as the Python backend.

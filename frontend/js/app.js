@@ -5,13 +5,15 @@ import { renderStrategies } from "./strategies.js";
 import { renderResults } from "./results.js";
 import { mountChat } from "./chat.js";
 import { renderSignIn, renderChooseProfile, mountUserMenu, renderAdmin } from "./auth.js";
+import { renderSetup } from "./setup.js";
+import { loadProfile, onProfile, profile, info as profileInfo, kind as profileKind } from "./profile.js";
 
 // state.user: the signed-in user {id, name, email, role: "admin"|"trader", provider, profile: "retail"|"institutional"|null}.
 // It is also sent as the "navtark:user" window event once known (backend/auth.py has the details).
 export const state = { markets: [], byId: {}, status: {}, user: null };
 export const isAdmin = () => state.user?.role === "admin";
 
-const routes = { trade: renderTrade, desk: renderDesk, strategies: renderStrategies, results: renderResults,
+const routes = { setup: renderSetup, trade: renderTrade, desk: renderDesk, strategies: renderStrategies, results: renderResults,
   admin: (view) => (isAdmin() ? renderAdmin(view) : renderTrade(view)) };
 let cleanup = null;
 
@@ -19,7 +21,9 @@ let cleanup = null;
 routes.oversight = (view, arg) => import("./oversight.js").then((m) => m.renderOversight(view, arg));
 
 async function route() {
-  const [name = "trade", arg] = location.hash.replace(/^#\/?/, "").split("/").map((x) => x || undefined);
+  // no page named: a user who has not taken the goals quiz starts on Setup, others on their profile's home page
+  const quizDone = Object.keys(profile().profile?.answers || {}).length > 0;
+  const [name = profileKind() && quizDone ? profileInfo().home : "setup", arg] = location.hash.replace(/^#\/?/, "").split("/").map((x) => x || undefined);
   $$(".nav a").forEach((a) => a.classList.toggle("active", a.dataset.r === name));
   if (cleanup) { try { cleanup(); } catch (e) { console.error(e); } cleanup = null; }
   const view = $("#view");
@@ -74,6 +78,14 @@ async function signIn() {
   return me.user;
 }
 
+// Profile chip: retail or institutional, with a link to the Setup tab.
+function drawProfileChip() {
+  const chip = $("#chip-profile"), x = profileInfo();
+  chip.hidden = false;
+  chip.textContent = x ? `${x.icon} ${x.short}` : "⚙️ Set up your profile";
+  chip.style.borderColor = x ? x.color : "";
+}
+
 (async function init() {
   if (!(await signIn())) return;
   const m = await api("/api/markets");
@@ -82,6 +94,10 @@ async function signIn() {
   m.markets.forEach((x) => (state.byId[x.id] = x));
   window.addEventListener("hashchange", route);
   mountChat();
+  onProfile(drawProfileChip);
+  await loadProfile();
+  // signing in (or out) can change the profile, and what each page shows depends on it
+  window.addEventListener("navtark:user", () => loadProfile().then(route));
   await refreshHeader();
   setInterval(refreshHeader, 15000);
   onLive((ev) => { if (ev.type === "data_source") refreshHeader(); });   // a broker login just finished

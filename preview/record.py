@@ -77,7 +77,9 @@ def main(out_path):
     from backend import graph as desk_graph
     out["graph"] = {name: {"engine": "LangGraph", "mermaid": desk_graph.mermaid(DESKS[name].graph),
                            "nodes": [n for n in DESKS[name].graph.get_graph().nodes if not n.startswith("__")]} for name in ("hybrid", "algo")}
+    from backend.strategies import SETTING_INFO
     out["strategies"] = {"strategies": [s.to_dict() for s in STRATEGIES.all()], "templates": READY_TEMPLATES,
+                         "setting_info": {k: {"label": v[0], "help": v[1]} for k, v in SETTING_INFO.items()},
                          "functions": strategy_ai.rules.FUNCTION_NAMES, "guide": strategy_ai.GUIDE}
     json.dump(out, open(out_path, "w"), default=float, separators=(",", ":"))
     print(f"{out_path}: {os.path.getsize(out_path) / 1e6:.2f} MB")
