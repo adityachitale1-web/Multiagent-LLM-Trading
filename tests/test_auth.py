@@ -53,9 +53,10 @@ def test_google_trader_is_limited(on):
     h = {"Authorization": f"Bearer {auth.session_token(trader)}"}
     assert on.get("/api/auth/me", headers=h).json()["user"]["role"] == "trader"
     assert on.get("/api/account/manual", headers=h).status_code == 200
-    for method, path in [("POST", "/api/account/manual/reset"), ("POST", "/api/desk/hybrid/start"),
+    for method, path in [("POST", "/api/account/manual/reset"), ("POST", "/api/desk/hybrid/pause"),
                          ("POST", "/api/providers"), ("GET", "/api/admin/users"), ("POST", "/api/account/hybrid/close-all")]:
         assert on.request(method, path, headers=h, json={}).status_code == 403, path
+    assert on.post("/api/desk/hybrid/start", headers=h).status_code == 200      # Start is open to everyone (Aditya, 14 Dec)
     assert on.post("/api/orders", headers=h, json={"account": "hybrid", "market": "x", "side": "buy", "qty": 1}).status_code == 403
     # the profile was picked at sign-up, so it cannot be changed by the trader
     assert on.post("/api/auth/profile", headers=h, json={"profile": "institutional"}).status_code == 400
