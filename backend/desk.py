@@ -25,11 +25,13 @@ import asyncio
 import json
 import logging
 import time
+import uuid
 from collections import deque
 
 
-from . import agents, config, graph, tracing
+from . import agents, audit, config, graph, guardrails, journal, tracing
 from .broker import BROKER
+from .econ_calendar import CALENDAR
 from .feed import FEED
 from .graph import json_safe as _json_safe
 from .markets import BY_ID, get
@@ -54,6 +56,10 @@ DEFAULT_SETTINGS = {
     "max_rounds": 3,
     "twap_slices": 3,
     "pace": 1.0,                     # speech-bubble pacing (0 = instant)
+    "mode": "autonomous",            # autonomous: EXEC fills approved orders; copilot: they become trade cards for you
+    "card_ttl_min": 30,              # a trade card expires after this many minutes
+    "max_card_drift_pct": 0.5,       # Execute is refused if the price moved more than this since the card
+    "guardrails": dict(guardrails.DEFAULTS),
 }
 
 
@@ -118,6 +124,8 @@ class Desk:
         self.queue: asyncio.Queue | None = None
         self.busy_market: str | None = None
         self.cycles = saved.get("cycles", 0)
+        self.cards: list[dict] = saved.get("cards", [])[-100:]   # Co-pilot trade cards, newest last
+        self.event_widened: set = set()
         self._work: dict[str, dict] = {}        # bars and other heavy objects of the cycle in progress
         self.threads: list[str] = []            # checkpoint ids of the latest cycles
         self.graph = graph.build(self)          # the decision cycle as a LangGraph state graph
@@ -125,14 +133,14 @@ class Desk:
     # ------------------------------------------------------------------ state
     def save(self) -> None:
         self.file.write_text(json.dumps(_json_safe({"settings": self.settings, "decisions": list(self.decisions)[-50:],
-                                                    "cycles": self.cycles})))
+                                                    "cycles": self.cycles, "cards": self.cards[-100:]})))
 
     def public(self) -> dict:
         return {"name": self.name, "status": self.status, "status_note": self.status_note, "settings": self.settings,
                 "agents": [{**a, **self.agent_state[a["id"]], "active": self.name == "hybrid" or a["id"] in ("QUANT", "COS", "RISK", "EXEC")}
                            for a in agents.ROSTER],
                 "decisions": list(self.decisions)[-30:][::-1], "transcript": list(self.transcript)[-80:],
-                "busy_market": self.busy_market, "cycles": self.cycles,
+                "busy_market": self.busy_market, "cycles": self.cycles, "cards": self.open_cards() + self.cards_closed(10),
                 "brains": {"agents": agents._brain(False), "cos": agents._brain(True)}}
 
     def emit(self, ev: dict) -> None:
@@ -158,6 +166,9 @@ class Desk:
         self.busy_market = market_id
         self.emit({"type": "cycle_start", "market": market_id, "trigger": trigger})
         thread = f"{self.name}-{market_id}-{time.time_ns()}"
+        tok_c, tok_d = audit.CYCLE.set(thread), audit.DESK.set(self.name)
+        audit.record("cycle", "DESK", {"event": "start", "market": market_id, "trigger": trigger, "mode": self.settings.get("mode"),
+                                       "timeframe": self.settings["timeframe"], "settings": self.settings})
         try:
             out = await self.graph.ainvoke({"market": market_id, "tf": self.settings["timeframe"], "trigger": trigger},
                                            tracing.run_config(self.name, "Hybrid desk" if self.name == "hybrid" else "Algorithmic desk",
@@ -165,12 +176,18 @@ class Desk:
             self.threads.append(thread)
             while len(self.threads) > KEEP_CYCLES:          # checkpoints are kept for the latest cycles only
                 self.graph.checkpointer.delete_thread(self.threads.pop(0))
-            return out.get("record")
+            rec = out.get("record")
+            audit.record("cycle", "DESK", {"event": "end", "market": market_id, "decision_id": (rec or {}).get("id"),
+                                           "action": (rec or {}).get("action"), "outcome": (rec or {}).get("outcome")})
+            return rec
         except Exception as e:
             log.exception("cycle failed")
+            audit.record("cycle", "DESK", {"event": "error", "market": market_id, "error": f"{type(e).__name__}: {e}"})
             await self.say("COS", f"Cycle on {m.name} failed: {e}", kind="error")
             return None
         finally:
+            audit.CYCLE.reset(tok_c)
+            audit.DESK.reset(tok_d)
             self.busy_market = None
             self._work.pop(market_id, None)
             for a in self.agent_state:
@@ -184,6 +201,89 @@ class Desk:
         last = self.threads[-1] if self.threads else None
         return {"engine": "LangGraph", "tracing": tracing.status(), "mermaid": graph.mermaid(self.graph), "nodes": [n for n in self.graph.get_graph().nodes if not n.startswith("__")],
                 "last_cycle": {"thread": last, "steps": await graph.steps(self.graph, last)} if last else None}
+
+    # ------------------------------------------------------------------ Co-pilot trade cards
+    def add_card(self, card: dict) -> dict:
+        now = time.time()
+        card = _json_safe({"id": uuid.uuid4().hex[:10], "desk": self.name, "status": "pending", "created": now,
+                           "expires": now + 60 * float(self.settings.get("card_ttl_min", 30)), "cycle": audit.CYCLE.get(), **card})
+        for old in self.cards:          # a newer card for the same market replaces one still waiting
+            if old["status"] == "pending" and old["market"] == card["market"]:
+                old.update(status="superseded", closed=now)
+                audit.record("human", "DESK", {"event": "card_superseded", "card_id": old["id"], "by": card["id"]})
+        self.cards.append(card)
+        self.cards = self.cards[-100:]
+        audit.record("human", "COS", {"event": "card_created", "card": card})
+        self.emit({"type": "card", "card": card})
+        self.save()
+        return card
+
+    def _expire(self) -> None:
+        now = time.time()
+        for c in self.cards:
+            if c["status"] == "pending" and now > c["expires"]:
+                c["status"], c["closed"] = "expired", now
+                audit.record("human", "DESK", {"event": "card_expired", "card_id": c["id"]}, cycle=c.get("cycle"), desk=self.name)
+
+    def open_cards(self) -> list[dict]:
+        self._expire()
+        return [c for c in self.cards if c["status"] == "pending"][::-1]
+
+    def cards_closed(self, n: int) -> list[dict]:
+        return [c for c in self.cards if c["status"] != "pending"][::-1][:n]
+
+    def card(self, cid: str) -> dict:
+        c = next((c for c in self.cards if c["id"] == cid), None)
+        if not c:
+            raise KeyError(cid)
+        return c
+
+    def execute_card(self, cid: str, user: str = "you") -> dict:
+        """One click: re-check the card against the guardrails and the live price, then send it to the
+        paper broker. Refusals say why and leave the card open (unless it expired)."""
+        self._expire()
+        c = self.card(cid)
+        if c["status"] != "pending":
+            raise ValueError(f"This card is {c['status']}.")
+        m = get(c["market"])
+        acct = BROKER.snapshot(self.name)
+        price = float(FEED.quote(c["market"])["price"])
+        drift = abs(price / c["price"] - 1) * 100
+        limit = float(self.settings.get("max_card_drift_pct", 0.5))
+        checks = [["Price drift", drift <= limit, f"{drift:.2f}% since the card (limit {limit:g}%)"]]
+        guard = guardrails.check_entry(self.settings, c["market"], acct, self.decisions, actor="HUMAN",
+                                       direction=1 if c["side"] == "buy" else -1)
+        checks += guard.checks
+        blocked = next((d for name, ok, d in checks if not ok), None)
+        if blocked:
+            audit.record("human", user, {"event": "card_execute_refused", "card_id": cid, "reason": blocked, "checks": checks},
+                         cycle=c.get("cycle"), desk=self.name)
+            raise ValueError(f"Not sent: {blocked}.")
+        r = BROKER.market_order(self.name, c["market"], c["side"], c["qty"], c["leverage"], c["stop"], c["take_profit"],
+                                "COS" if self.name == "hybrid" else "QUANT", (c.get("thesis") or {}).get("say", "")[:120],
+                                self.settings["timeframe"], ref=c["thesis"].get("decision", cid),
+                                thesis={**(c.get("thesis") or {}), "card": cid, "approved_by": user})
+        c.update(status="executed", closed=time.time(), fill_price=r["price"], approved_by=user,
+                 slippage_bps=(r["price"] / c["price"] - 1) * 1e4 * (1 if c["side"] == "buy" else -1))
+        audit.record("human", user, {"event": "card_executed", "card_id": cid, "fill": r, "checks": checks},
+                     cycle=c.get("cycle"), desk=self.name)
+        for d in self.decisions:                       # the decision that made the card now shows the trade
+            if d.get("outcome", {}).get("card_id") == cid:
+                d["outcome"] = {**d["outcome"], "type": "trade", "via": "card", "avg_price": r["price"], "qty": c["qty"]}
+        self.save()
+        self.emit({"type": "card", "card": c})
+        self.emit({"type": "account", "account": BROKER.snapshot(self.name)})
+        return {"card": c, "fill": r}
+
+    def dismiss_card(self, cid: str, user: str = "you", reason: str = "") -> dict:
+        c = self.card(cid)
+        if c["status"] == "pending":
+            c.update(status="dismissed", closed=time.time(), dismissed_by=user, reason=reason)
+            audit.record("human", user, {"event": "card_dismissed", "card_id": cid, "reason": reason},
+                         cycle=c.get("cycle"), desk=self.name)
+            self.save()
+            self.emit({"type": "card", "card": c})
+        return c
 
     # ------------------------------------------------------------------ loop
     async def worker(self) -> None:
@@ -241,7 +341,15 @@ async def runner() -> None:
                                    f"{ev['price']:,.4g}; P&L ₹{ev['pnl_inr']:,.0f}.", kind="exec", market=ev["market"])
                 BUS.publish(_json_safe({"type": "broker_event", **ev}))
             await asyncio.to_thread(BROKER.record_equity)
+            await asyncio.to_thread(CALENDAR.refresh)
+            for e in await asyncio.to_thread(journal.sync, BROKER.accounts, DESKS):
+                BUS.publish(_json_safe({"type": "journal", "entry": e}))
             for d in DESKS.values():
+                for ch in await asyncio.to_thread(guardrails.widen_for_events, d.name, d.settings,
+                                                  BROKER.snapshot(d.name), d.event_widened):
+                    m = get(ch["market"])
+                    await d.say("RISK", f"{ch['event']} is close: widened the {m.name} stop from {ch['old_stop']:,.{m.decimals}f} "
+                                        f"to {ch['new_stop']:,.{m.decimals}f}.", kind="risk", market=ch["market"])
                 await d.check_new_bars()
         except Exception:
             log.exception("runner loop")

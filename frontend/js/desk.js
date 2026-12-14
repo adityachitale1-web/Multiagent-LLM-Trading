@@ -363,7 +363,7 @@ ${mode === "hybrid" ? `  weights θ        ${n(`LLM ${s.weights.llm} · algo ${s
   const NODE_INFO = { frame: ["COS", "frames the new bar"], quant: ["QUANT", "runs the desk's strategies"], fund: ["FUND", "fundamentals"], tech: ["TECH", "indicators"],
     news: ["NEWS", "headlines"], reports: ["ALL", "analysts report in turn"], openings: ["BULL · BEAR", "independent openings"],
     debate_round: ["BULL · BEAR · COS", "cross-examination, then the commutator check"], synthesis: ["COS", "closes the debate, keeps the minority report"],
-    cos: ["COS", "blends the views and makes the call"], risk: ["RISK", "sizes the trade or refuses it"], exec: ["EXEC", "fills the order in TWAP slices"], record: ["DESK", "saves the decision"] };
+    cos: ["COS", "blends the views and makes the call"], risk: ["RISK", "sizes the trade or refuses it"], exec: ["EXEC", "fills the order in TWAP slices"], copilot: ["YOU", "Co-pilot: a trade card waits for your click"], record: ["DESK", "saves the decision"] };
   async function flowModal() {
     let g;
     try { g = await api(`/api/desk/${mode}/graph`); } catch (e) { return toast(e.message, true); }
@@ -371,10 +371,10 @@ ${mode === "hybrid" ? `  weights θ        ${n(`LLM ${s.weights.llm} · algo ${s
     const count = (n) => ran.filter((x) => x === n).length;
     const par = ["quant", "fund", "tech", "news"].filter((n) => g.nodes.includes(n));
     const chip = (n) => `<div class="fnode ${count(n) ? "ran" : ""}"><b>${esc(n)}${count(n) > 1 ? ` ×${count(n)}` : ""}${n === "debate_round" ? " ⟲" : ""}</b><small>${esc(NODE_INFO[n]?.[0] || "")}</small><span>${esc(NODE_INFO[n]?.[1] || "")}</span></div>`;
-    const order = ["frame", par, "reports", "openings", "debate_round", "synthesis", "cos", "risk", "exec", "record"].filter((x) => Array.isArray(x) ? x.length : g.nodes.includes(x));
+    const order = ["frame", par, "reports", "openings", "debate_round", "synthesis", "cos", "risk", "exec", "copilot", "record"].filter((x) => Array.isArray(x) ? x.length : g.nodes.includes(x));
     const fnum = (v, d = 2) => (v == null ? "" : signed(v, d));
     const bg = modal(`<h3>How a decision flows · ${mode === "hybrid" ? "Hybrid" : "Algorithmic"} desk</h3>
-      <p class="muted">The desk's cycle is a <b>LangGraph</b> state graph. Each agent is a node; ${par.length > 1 ? "QUANT and the analysts run in parallel, the debate is a loop that ends when the commutator check passes, and " : ""}RISK routes an approved order to EXEC and everything else straight to the record. Highlighted nodes ran in the latest decision${desk.decisions[0] ? ` (${esc(desk.decisions[0].market)})` : ""}.</p>
+      <p class="muted">The desk's cycle is a <b>LangGraph</b> state graph. Each agent is a node; ${par.length > 1 ? "QUANT and the analysts run in parallel, the debate is a loop that ends when the commutator check passes, and " : ""}RISK routes an approved order to EXEC (or, in Co-pilot mode, to a trade card for you) and everything else straight to the record. Highlighted nodes ran in the latest decision${desk.decisions[0] ? ` (${esc(desk.decisions[0].market)})` : ""}.</p>
       <div class="flow">${order.map((x) => Array.isArray(x) ? `<div class="fpar">${x.map(chip).join("")}</div>` : chip(x)).join('<div class="farrow">↓</div>')}</div>
       ${steps.length ? `<details style="margin-top:12px" open><summary class="muted" style="cursor:pointer">Checkpoints of the latest decision (${steps.length} saved steps)</summary>
         <table class="t"><tr><th>Step</th><th>Just ran</th><th>Next</th><th>QUANT</th><th>Round · δ</th><th>Call</th><th>Outcome</th></tr>

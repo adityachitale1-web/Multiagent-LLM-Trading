@@ -14,7 +14,7 @@ from dataclasses import dataclass, field
 
 import numpy as np
 
-from . import llm
+from . import finmath, llm
 from .markets import Market
 
 ROSTER = [
@@ -86,6 +86,8 @@ COS_SCHEMA = {
         "conviction": {"type": "number", "description": "0..1"},
         "rationale": {"type": "string"}, "say": {"type": "string", "description": "At most 35 words."},
         "minority_report": {"type": "string", "description": "Strongest dissenting argument, one sentence."},
+        "citations": {"type": "array", "items": {"type": "string"},
+                      "description": "ids of the knowledge passages your call relied on, if any"},
     },
 }
 
@@ -98,7 +100,8 @@ async def _ask(agent: str, role: str, data: dict, schema: dict, cos: bool = Fals
     if not client.enabled:
         return None
     system = f"You are {agent}, the {role} on a multi-agent trading desk for Indian and global markets. {_RULES}"
-    return await client.json(system, json.dumps(data, default=str), schema)
+    out = await client.json(system, json.dumps(data, default=str), schema, agent=agent)
+    return finmath.guard_llm_output(agent, out)     # an LLM never sets a size, stop or price level
 
 
 def _brain(cos: bool = False) -> str:
@@ -298,7 +301,8 @@ def trader_note(trader: list[dict] | None) -> str:
 
 
 async def cos_decide(m: Market, analysts: list[View], quant: View, debate: dict, weights: dict,
-                     position: dict | None, mode: str, trader: list[dict] | None = None) -> dict:
+                     position: dict | None, mode: str, trader: list[dict] | None = None,
+                     knowledge: list[dict] | None = None) -> dict:
     llm_score = debate["score"] if mode == "hybrid" else 0.0
     analyst_avg = (sum(v.score * v.confidence for v in analysts) / (sum(v.confidence for v in analysts) + 1e-9)) if analysts else 0.0
     if mode == "hybrid":
@@ -316,18 +320,22 @@ async def cos_decide(m: Market, analysts: list[View], quant: View, debate: dict,
             "debate": {k: v for k, v in debate.items() if k != "transcript"},
             "formula_blend_score": round(blend, 3), "current_position": position,
             "trader_strategies": trader or [],
+            "knowledge": knowledge or [],
             "instructions": "Decide buy, sell or hold. Respect the formula blend unless the evidence clearly "
                             "contradicts it; lower conviction when the debate delta is large or unsettled. "
                             "trader_strategies are the trader's own rules in their words with their current "
                             "signal (+1 long, -1 short, 0 flat): they are already inside the algorithmic score, "
-                            "so do not double count them, but say in one clause how your call relates to them."},
+                            "so do not double count them, but say in one clause how your call relates to them. "
+                            "knowledge holds retrieved playbook, policy-history and rule passages with ids: use them only "
+                            "where relevant and list the ids you relied on in citations."},
             COS_SCHEMA, cos=True)
     if out:
         act = out.get("action", "hold")
         conv = clip(out.get("conviction", conviction), 0, 1)
+        ids = {k["id"] for k in knowledge or []}
         return {"action": act, "score": blend, "conviction": conv, "say": out.get("say", ""),
                 "rationale": out.get("rationale", ""), "minority_report": out.get("minority_report", ""),
-                "brain": _brain(True)}
+                "citations": [c for c in out.get("citations", []) if c in ids], "brain": _brain(True)}
     act = "buy" if blend > 0 else "sell" if blend < 0 else "hold"
     side_txt = {"buy": "long", "sell": "short", "hold": "flat"}[act]
     if mode == "hybrid":
@@ -340,3 +348,39 @@ async def cos_decide(m: Market, analysts: list[View], quant: View, debate: dict,
         minority = ""
     return {"action": act, "score": blend, "conviction": conviction, "say": say,
             "rationale": say, "minority_report": minority, "brain": "rules"}
+
+
+# ======================================================================== votes vs consensus
+VOTE_BAND = 0.10     # |score| below this counts as HOLD
+
+
+def vote_of(score: float | None) -> str:
+    s = float(score or 0.0)
+    return "BUY" if s > VOTE_BAND else "SELL" if s < -VOTE_BAND else "HOLD"
+
+
+def votes(state: dict) -> dict:
+    """How each agent voted on this trade idea and how far the consensus agreed with COS's call.
+    Votes are read from the agents' own scores (no extra model call): BUY above +0.10, SELL below
+    -0.10, HOLD between."""
+    rows = []
+    for v in sorted(state.get("analysts", []) or [], key=lambda v: ROSTER_ORDER.get(v["agent"], 99)):
+        rows.append(v)
+    for k in ("quant", "bull", "bear"):
+        if state.get(k):
+            rows.append(state[k])
+    out = [{"agent": v["agent"], "vote": vote_of(v.get("score")), "score": round(float(v.get("score") or 0), 3),
+            "confidence": round(float(v.get("confidence") or 0), 3), "brain": v.get("brain", "rules"),
+            "why": (v.get("claim") or v.get("say") or "")[:220], "evidence": (v.get("evidence") or [])[:4]} for v in rows]
+    call = state.get("call") or {}
+    final = {"buy": "BUY", "sell": "SELL"}.get(call.get("action"), "HOLD")
+    w = sum(r["confidence"] for r in out) or 1e-9
+    weighted = sum(r["score"] * r["confidence"] for r in out) / w if out else 0.0
+    tally = {k: sum(1 for r in out if r["vote"] == k) for k in ("BUY", "SELL", "HOLD")}
+    agree = sum(1 for r in out if r["vote"] == final)
+    return {"rows": out, "tally": tally, "consensus": vote_of(weighted), "weighted_score": round(weighted, 3),
+            "final": final, "final_score": round(float(call.get("score") or 0), 3), "agreement": round(agree / len(out), 3) if out else None,
+            "dissent": [r["agent"] for r in out if r["vote"] not in (final, "HOLD")]}
+
+
+ROSTER_ORDER = {a["id"]: i for i, a in enumerate(ROSTER)}

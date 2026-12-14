@@ -10,6 +10,9 @@ export const state = { markets: [], byId: {}, status: {} };
 const routes = { trade: renderTrade, desk: renderDesk, strategies: renderStrategies, results: renderResults };
 let cleanup = null;
 
+// Oversight: traceability, guardrails and execution controls (loaded when first opened)
+routes.oversight = (view, arg) => import("./oversight.js").then((m) => m.renderOversight(view, arg));
+
 async function route() {
   const [name = "trade", arg] = location.hash.replace(/^#\/?/, "").split("/").map((x) => x || undefined);
   $$(".nav a").forEach((a) => a.classList.toggle("active", a.dataset.r === name));
