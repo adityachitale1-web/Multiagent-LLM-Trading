@@ -3,13 +3,15 @@ import { renderTrade } from "./trade.js";
 import { renderDesk } from "./desk.js";
 import { renderStrategies } from "./strategies.js";
 import { renderResults } from "./results.js";
-import { renderOversight } from "./oversight.js";
 import { mountChat } from "./chat.js";
 
 export const state = { markets: [], byId: {}, status: {} };
 
-const routes = { trade: renderTrade, desk: renderDesk, strategies: renderStrategies, results: renderResults, oversight: renderOversight };
+const routes = { trade: renderTrade, desk: renderDesk, strategies: renderStrategies, results: renderResults };
 let cleanup = null;
+
+// Oversight: traceability, guardrails and execution controls (loaded when first opened)
+routes.oversight = (view, arg) => import("./oversight.js").then((m) => m.renderOversight(view, arg));
 
 async function route() {
   const [name = "trade", arg] = location.hash.replace(/^#\/?/, "").split("/").map((x) => x || undefined);

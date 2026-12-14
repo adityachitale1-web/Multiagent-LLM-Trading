@@ -12,7 +12,8 @@ from fastapi.responses import FileResponse, HTMLResponse, RedirectResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
-from . import audit, backtest, chat, config, controls, guardrails, llm, strategy_ai, tracing, tuner
+from . import backtest, chat, config, llm, strategy_ai, tracing, tuner
+from . import audit, controls, guardrails  # traceability, guardrails and execution controls
 from .broker import ACCOUNTS, BROKER, BrokerError
 from .costs import round_trip_bps
 from .desk import BUS, DEFAULT_SETTINGS, DESKS, runner
