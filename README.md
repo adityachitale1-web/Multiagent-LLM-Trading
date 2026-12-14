@@ -166,7 +166,7 @@ that choice is stored with the account (only an admin can change it later, on th
 
 - **Admins**: Aditya Chitale, Geetanjali Dwivedi and Karan Baid. They sign in with a username
   (`aditya`, `geetanjali`, `karan`) and a password, or with Google once their Google address is on the
-  admin list. Only admins can connect Kite or Upstox, switch the agents' models, reset paper accounts,
+  admin list. Only admins can switch the agents' models, reset paper accounts,
   reconfigure the AI desks (anyone signed in can start, pause, stop and run them), trade the desks' accounts, and open the **Admin** page
   (who has signed in, and their profile).
 - **Everyone else** signs in with Google and gets the trader role: the Trade page with their paper
@@ -236,7 +236,7 @@ on demo data and the chip says how many are affected; hover it for the reason.
 ### Live / Demo switch
 
 The **Live | Demo** control in the top bar switches the whole app (charts, quotes, AI desks,
-backtests) between live broker prices and demo prices. Only admins can switch it; the choice is kept
+backtests) between live broker prices and demo prices. Every signed-in user can switch it and connect the broker; the choice is kept
 in `data/data_source.json` across restarts. Click the data chip next to it for the **Market data**
 panel: which broker to use when live (Upstox by default, Kite, or whichever is logged in), the
 Connect / Log out buttons, the redirect URL each broker must have, exchange hours, and any market
