@@ -43,6 +43,7 @@ def run(df: pd.DataFrame, strategy: Strategy, asset_class: str, tf: str,
     entry_px = stop = tp = None
     entry_t = None
     blocked_sign = 0     # after a stop, don't re-enter the same direction until the signal resets
+    cooldown = getattr(strategy, "cooldown", True)
     curve, trades = [], []
     costs_paid = 0.0
     turnover = 0.0
@@ -89,9 +90,9 @@ def run(df: pd.DataFrame, strategy: Strategy, asset_class: str, tf: str,
         # intrabar stop / take-profit
         if units != 0 and stop is not None:
             if units > 0 and l[i] <= stop:
-                trade_to(0.0, min(o[i], stop), t[i], "stop"); blocked_sign = 1
+                trade_to(0.0, min(o[i], stop), t[i], "stop"); blocked_sign = 1 if cooldown else 0
             elif units < 0 and h[i] >= stop:
-                trade_to(0.0, max(o[i], stop), t[i], "stop"); blocked_sign = -1
+                trade_to(0.0, max(o[i], stop), t[i], "stop"); blocked_sign = -1 if cooldown else 0
         if units != 0 and tp is not None:
             if units > 0 and h[i] >= tp:
                 trade_to(0.0, max(o[i], tp), t[i], "target")
@@ -140,6 +141,14 @@ def metrics(eq: pd.Series, trades: list, ppy: float, costs_paid: float = 0.0, tu
         else:
             clean[k] = int(v) if isinstance(v, (np.integer,)) else v
     return clean
+
+
+def window_start(df: pd.DataFrame, days: float) -> int:
+    """Index of the first bar inside the last `days` days of the history (0 = use all of it)."""
+    if not days or days <= 0 or not len(df):
+        return 0
+    t = df["time"].to_numpy()
+    return int(np.searchsorted(t, t[-1] - days * 86400, side="left"))
 
 
 def buy_and_hold(df: pd.DataFrame, asset_class: str, tf: str, start: int = 0, end: int | None = None) -> dict:

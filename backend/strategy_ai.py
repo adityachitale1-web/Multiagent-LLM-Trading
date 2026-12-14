@@ -10,6 +10,7 @@ from __future__ import annotations
 import re
 
 from . import llm, rules
+from .markets import MARKETS
 from .strategies import READY_TEMPLATES
 
 SPEC_SCHEMA = {
@@ -81,9 +82,10 @@ async def from_text(text: str) -> dict:
                 errs = _errors(spec)
             if not errs:
                 spec["parsed_by"] = client.label
+                spec.update(hints(text))
                 return spec
     spec = parse_offline(text)
-    spec["parsed_by"] = "keyword parser (no LLM configured)"
+    spec["parsed_by"] = "keyword reader"
     return spec
 
 
@@ -92,9 +94,76 @@ def _num(pat: str, text: str, default):
     return type(default)(float(m.group(1))) if m else default
 
 
-def parse_offline(text: str) -> dict:
+MARKET_ALIASES = {"NIFTY50": ["nifty"], "BANKNIFTY": ["bank nifty"], "CRUDEOIL": ["crude"], "SBIN": ["sbi"], "BHARTIARTL": ["airtel"]}
+
+
+def market_words(markets: list) -> list:
+    """[(id, [words that name it])] from [{"id", "name"}]: the id, the name without its bracket or "index", and a few nicknames."""
+    out = []
+    for m in markets:
+        name = re.sub(r"\s+index$", "", re.sub(r"\s*\(.*?\)", "", m["name"].lower())).strip()
+        out.append((m["id"], [m["id"].lower()] + ([name] if len(name) > 3 and "/" not in name else []) + MARKET_ALIASES.get(m["id"], [])))
+    return out
+
+
+_MARKET_WORDS = market_words([{"id": m.id, "name": m.name} for m in MARKETS])
+_TF_PATTERNS = [
+    ("5m", r"\b5[- ]?(?:minute|min|m)s?\b[- ]?(?:candle|bar|chart|timeframe)"),
+    ("15m", r"\b15[- ]?(?:minute|min|m)s?\b[- ]?(?:candle|bar|chart|timeframe)"),
+    ("1h", r"\bhourly\b|\b(?:1|one)[- ]?(?:hour|hr|h)\b[- ]?(?:candle|bar|chart|timeframe)|\b60[- ]?(?:minute|min)s?\b[- ]?(?:candle|bar|chart|timeframe)"),
+    ("1d", r"\bdaily\b[- ]?(?:candle|bar|chart|timeframe|close)|\b(?:1|one)[- ]?day\b[- ]?(?:candle|bar|chart|timeframe)|\bend of day\b"),
+]
+
+
+def hints(text: str, markets: list | None = None) -> dict:
+    """What the text says beyond the rules: which market and timeframe it was written for, and things
+    it asks for that a strategy does not control (so the app can say so instead of ignoring them)."""
+    t = text.lower()
+    words = market_words(markets) if markets is not None else _MARKET_WORDS
+    market = ""
+    named = re.search(r"\b(?:market|symbol|instrument|ticker)\s*[:=]\s*([a-z0-9&_-]+)", t)
+    if named:
+        market = next((mid for mid, ws in words if named.group(1) in ws), "")
+    if not market:
+        best = None
+        for mid, ws in words:
+            for w in ws:
+                m = re.search(r"(?<![a-z0-9])" + re.escape(w) + r"(?![a-z0-9])", t)
+                if m and (best is None or m.start() < best[0]):
+                    best = (m.start(), mid)
+        market = best[1] if best else ""
+    tf = next((k for k, pat in _TF_PATTERNS if re.search(pat, t)), "")
+    not_used = []
+    if re.search(r"risk[^.]*?\d+(?:\.\d+)?\s*%|\d+(?:\.\d+)?\s*%[^.]*?(?:risk|of (?:the |my )?(?:account|capital|equity))", t):
+        not_used.append("risk per trade is a desk setting (AI Desk, Setup)")
+    if re.search(r"(?:at most|max(?:imum)?|no more than|up to)\s*\d+\s*(?:open |simultaneous |concurrent )?(?:positions|trades)", t):
+        not_used.append("the limit on open positions is a desk setting (AI Desk, Setup)")
+    if re.search(r"before (?:the )?(?:market )?clos|square[- ]?off|flat (?:by|before|at) (?:the )?(?:close|end)|intraday only", t):
+        not_used.append("closing everything before the market close is not supported yet")
+    return {"market": market, "tf": tf, "not_used": not_used}
+
+
+def _swap(e: str, a: str, b: str) -> str:
+    return e.replace(a, "§").replace(b, a).replace("§", b)
+
+
+def mirror(expr: str) -> str:
+    """The short-side twin of a long rule."""
+    e = _swap(expr, "cross_up", "cross_down")
+    e = _swap(e, "highest(high", "lowest(low")
+    e = _swap(e, "bb_lower", "bb_upper")
+    e = _swap(e, "close > ", "close < ")
+    e = _swap(e, "rsi({rsi_n}) < {rsi_lo}", "rsi({rsi_n}) > {rsi_hi}")
+    e = _swap(e, "rsi({rsi_n}) > 50", "rsi({rsi_n}) < 50")
+    e = _swap(e, "stoch_k(14) < {st}", "stoch_k(14) > 100 - {st}")
+    e = _swap(e, "stoch_k(14) > 80", "stoch_k(14) < 20")
+    return e
+
+
+def parse_offline(text: str, markets: list | None = None) -> dict:
     t = text.lower()
     le, lx, params, space, notes = [], [], {}, {}, []
+    extra = hints(text, markets)
     # moving average crossover
     mas = re.findall(r"(ema|sma|moving average)\s*\(?\s*(\d+)", t)
     if len(mas) < 2:
@@ -110,6 +179,7 @@ def parse_offline(text: str) -> dict:
         params["trend"] = n; space["trend"] = [max(10, n // 2), n * 2, 5]
         le.append("close > sma({trend})"); lx.append("close < sma({trend})"); notes.append(f"price above SMA{n}")
     # RSI
+    rsi_exit = None
     if "rsi" in t:
         n = _num(r"rsi\s*\(?\s*(\d+)", t, 14)
         lo = _num(r"rsi[^.]*?(?:below|under|<)\s*(\d+)", t, 30)
@@ -119,7 +189,8 @@ def parse_offline(text: str) -> dict:
         if re.search(r"rsi[^.]*?(below|under|<|oversold)", t) or "oversold" in t:
             params.update(rsi_lo=lo, rsi_hi=hi)
             space.update(rsi_lo=[5, 45, 1], rsi_hi=[55, 95, 1])
-            le.append("rsi({rsi_n}) < {rsi_lo}"); lx.append("rsi({rsi_n}) > {rsi_hi}"); notes.append("RSI oversold entry")
+            rsi_exit = "rsi({rsi_n}) > {rsi_hi}"
+            le.append("rsi({rsi_n}) < {rsi_lo}"); lx.append(rsi_exit); notes.append("RSI oversold entry")
         else:
             le.append("rsi({rsi_n}) > 50"); notes.append("RSI above 50 filter")
     # breakout
@@ -128,53 +199,62 @@ def parse_offline(text: str) -> dict:
         params["bo"] = n; space["bo"] = [max(5, n // 2), n * 2, 1]
         le.append("close > highest(high, {bo})"); lx.append("close < lowest(low, {bo})"); notes.append(f"{n}-bar breakout")
     if "bollinger" in t:
-        params.update(bb_n=20, bb_k=2.0); space.update(bb_n=[10, 40, 2], bb_k=[1.5, 3.0, 0.25])
-        if re.search(r"(above|over|breaks?|breakout)[^.]*upper|upper[^.]*(breakout|break)", t):   # momentum: buy strength
+        bb_n = _num(r"bollinger[^.]*?(\d+)[- ]?(?:period|bar|day|candle)", t, 20)
+        bb_k = _num(r"(\d+(?:\.\d+)?)\s*(?:standard deviations?|std|sd|sigma)", t, 2.0)
+        params.update(bb_n=bb_n, bb_k=bb_k); space.update(bb_n=[10, 40, 2], bb_k=[1.5, 3.0, 0.25])
+        upper_break = re.search(r"(above|over|breaks?|breakout)[^.]*upper|upper[^.]*(breakout|break)", t)
+        # buying below the lower band, or selling above the upper one, is mean reversion and not a breakout
+        reversion = (re.search(r"(below|under|beneath)[^.]*lower", t) or re.search(r"(short|sell|fade)[^.]*upper", t)
+                     or re.search(r"mean[- ]reversion|revert|fade", t))
+        if upper_break and not reversion:                                                         # momentum: buy strength
             le.append("close > bb_upper({bb_n}, {bb_k})"); lx.append("close < bb_mid({bb_n})"); notes.append("Bollinger upper-band breakout")
         else:                                                                                     # mean reversion: buy the dip
-            le.append("close < bb_lower({bb_n}, {bb_k})"); lx.append("close > bb_mid({bb_n})"); notes.append("Bollinger lower-band entry")
+            le.append("close < bb_lower({bb_n}, {bb_k})"); lx.append("close > bb_mid({bb_n})"); notes.append("Bollinger mean reversion")
     if "macd" in t:
         le.append("cross_up(macd(), macd_signal())"); lx.append("cross_down(macd(), macd_signal())"); notes.append("MACD cross")
     if "stoch" in t:
         params["st"] = 20; space["st"] = [5, 35, 1]
         le.append("stoch_k(14) < {st}"); lx.append("stoch_k(14) > 80"); notes.append("stochastic oversold")
     if "adx" in t:
-        params["adx_min"] = _num(r"adx[^.]*?(?:above|over|>)\s*(\d+)", t, 25); space["adx_min"] = [15, 40, 1]
-        le.append("adx(14) > {adx_min}"); notes.append("ADX trend filter")
+        if re.search(r"adx[^.]*?(?:below|under|<|less than)\s*\d+", t):                           # a ranging market, not a trending one
+            params["adx_max"] = _num(r"adx[^.]*?(?:below|under|<|less than)\s*(\d+)", t, 20); space["adx_max"] = [10, 30, 1]
+            le.append("adx(14) < {adx_max}"); notes.append("ADX below %d (ranging market only)" % params["adx_max"])
+        else:
+            params["adx_min"] = _num(r"adx[^.]*?(?:above|over|>)\s*(\d+)", t, 25); space["adx_min"] = [15, 40, 1]
+            le.append("adx(14) > {adx_min}"); notes.append("ADX trend filter")
     if "vwap" in t:
         le.append("close > vwap()"); lx.append("close < vwap()"); notes.append("VWAP side")
+    # an RSI exit is only a default: drop it when the text gives another exit and does not ask for an RSI one
+    if rsi_exit and len(lx) > 1 and not re.search(r"\b(?:exit|sell|cover|take profit)\b[^.]*rsi", t):
+        lx.remove(rsi_exit)
     if "trend" in t and "pullback" in t and not le:
         tpl = next(x for x in READY_TEMPLATES if x["name"].startswith("Trend pullback"))
-        return {**tpl, "description": text[:200], "allow_short": True, "stop_atr": 2.0, "take_profit_r": 2.0,
-                "explanation": "Matched the trend-pullback template."}
+        return {**tpl, "type": tpl["name"], "description": text[:200], "allow_short": True, "stop_atr": 2.0, "take_profit_r": 2.0,
+                "explanation": "Matched the trend-pullback template.", **extra}
     if not le:
         tpl = READY_TEMPLATES[0]
-        return {**tpl, "name": "My strategy", "description": text[:200], "allow_short": True, "stop_atr": 2.0,
+        return {**tpl, "type": tpl["name"], "name": "My strategy", "description": text[:200], "allow_short": True, "stop_atr": 2.0,
                 "take_profit_r": None, "explanation": "I couldn't recognise specific rules with the keyword "
                                                       "reader, so I started from an EMA 9/21 crossover. Edit the "
-                                                      "rules below."}
+                                                      "rules below.", **extra}
     long_only = bool(re.search(r"long[- ]only|no short|only long|only buy|never short", t))
-    stop_pct = _num(r"(?:stop|sl)[^.]*?(\d+(?:\.\d+)?)\s*%", t, 0.0)
-    stop_atr = _num(r"(\d+(?:\.\d+)?)\s*x?\s*atr", t, 2.0)
+    stop_pct = _num(r"\b(?:stop(?:[- ]loss)?|sl)\b[^.]*?(\d+(?:\.\d+)?)\s*%", t, 0.0)
+    atr_pat = r"(\d+(?:\.\d+)?)\s*(?:x|×|\*|times)?\s*atr"
+    stop_atr = _num(r"\b(?:stop(?:[- ]loss)?|sl)\b[^.]*?" + atr_pat, t, 0.0) or _num(atr_pat, t, 2.0)
     if stop_pct:
         stop_atr = max(0.5, round(stop_pct / 1.0, 1))   # ~1% ATR on liquid markets; refined by tuning
         notes.append(f"{stop_pct:g}% stop mapped to {stop_atr:g}x ATR")
     tp_r = (_num(r"1\s*:\s*(\d+(?:\.\d+)?)", t, 0.0) or _num(r"(\d+(?:\.\d+)?)\s*r\b", t, 0.0)
             or _num(r"target\s*(?:of\s*)?(\d+(?:\.\d+)?)\s*(?:x|times)", t, 0.0))
-
-    def mirror(expr: str) -> str:
-        e = expr.replace("cross_up", "§").replace("cross_down", "cross_up").replace("§", "cross_down")
-        e = e.replace("highest(high", "¤").replace("lowest(low", "highest(high").replace("¤", "lowest(low")
-        e = e.replace("bb_lower", "bb_upper") if "bb_lower" in e else e.replace("bb_upper", "bb_lower")
-        e = re.sub(r"close > ", "close < ", e) if "close >" in e else re.sub(r"close < ", "close > ", e)
-        e = e.replace("rsi({rsi_n}) < {rsi_lo}", "rsi({rsi_n}) > {rsi_hi}").replace("rsi({rsi_n}) > 50", "rsi({rsi_n}) < 50")
-        e = e.replace("stoch_k(14) < {st}", "stoch_k(14) > 100 - {st}")
-        return e
     long_entry = " and ".join(le)
     long_exit = " or ".join(lx)
-    spec = {"name": "My strategy: " + ", ".join(notes[:2])[:60], "description": text[:300], "long_entry": long_entry,
+    summary = "; ".join(notes) + (". Long only." if long_only else ". Shorts mirror the long rules.")
+    left_out = (" Not part of the strategy: " + "; ".join(extra["not_used"]) + ".") if extra["not_used"] else ""
+    spec = {"name": "My strategy: " + ", ".join(notes[:2])[:60], "type": "Read from your words", "description": summary,
+            "long_entry": long_entry,
             "long_exit": long_exit, "short_entry": "" if long_only else " and ".join(mirror(x) for x in le),
             "short_exit": "" if long_only else " or ".join(mirror(x) for x in lx), "allow_short": not long_only,
+            "direction": "long" if long_only else "both",
             "stop_atr": stop_atr, "take_profit_r": tp_r or None, "params": params, "param_space": space,
-            "explanation": "Recognised: " + "; ".join(notes) + (". Long only." if long_only else ". Shorts mirror the long rules.")}
+            "explanation": "Recognised: " + summary + left_out, **extra}
     return spec
