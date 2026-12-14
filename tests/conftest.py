@@ -7,3 +7,4 @@ import os
 
 os.environ["NAVTARK_SHARED_ENV"] = "0"        # do not load .env.shared (see backend/config.py)
 os.environ.setdefault("LANGSMITH_TRACING", "false")
+os.environ.setdefault("ECON_CALENDAR_FEED", "0")      # tests never call the live economic calendar feed
