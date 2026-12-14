@@ -17,7 +17,7 @@ def cost_rate(asset_class: str, tf: str, side: str) -> float:
     if asset_class == "equities":
         exch = 0.0000297
         sebi = 0.000001
-        if tf == "1d":   # delivery
+        if tf in ("1d", "1w"):   # delivery
             brokerage = 0.0
             stt = 0.001
             stamp = 0.00015 if side == "buy" else 0.0

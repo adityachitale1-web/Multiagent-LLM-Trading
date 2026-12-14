@@ -31,6 +31,7 @@ from typing import Any, Callable
 import pandas as pd
 
 from . import config
+from .bars import BUILT_FROM, resample
 
 log = logging.getLogger(__name__)
 
@@ -38,11 +39,16 @@ API = "https://api.upstox.com"
 ASSETS = "https://assets.upstox.com/market-quote/instruments/exchange"
 IST = dt.timezone(dt.timedelta(hours=5, minutes=30))
 
-# app timeframe -> (unit, interval, days of history, max days per request)
+# app timeframe -> (unit, interval, days of history, max days per request). Upstox v3 serves any
+# minute or hour size natively (1-15 minute bars: one month per request; hours: one quarter).
+# Weekly bars are built from daily bars (bars.py) so the current, unfinished week is included.
 TF = {
+    "1m": ("minutes", 1, 7, 28),
+    "3m": ("minutes", 3, 20, 28),
     "5m": ("minutes", 5, 30, 28),
     "15m": ("minutes", 15, 60, 28),
     "1h": ("hours", 1, 365, 88),
+    "4h": ("hours", 4, 730, 88),
     "1d": ("days", 1, 3650, 3600),
 }
 
@@ -351,6 +357,8 @@ class Upstox:
 
     # ------------------------------------------------------------ candles
     def candles(self, key: str, tf: str) -> pd.DataFrame:
+        if tf not in TF:                                   # weekly: built from daily bars
+            return resample(self.candles(key, BUILT_FROM[tf]), tf)
         unit, n, days, chunk = TF[tf]
         enc = urllib.parse.quote(key, safe="")
         today = dt.datetime.now(IST).date()

@@ -20,8 +20,13 @@ from .strategies import Strategy
 def periods_per_year(tf: str, asset_class: str) -> float:
     if tf == "1d":
         return 252.0
+    if tf == "1w":
+        return 52.0
     hours = {"equities": 6.25, "commodities": 23.0, "forex": 24.0}[asset_class]
-    per_day = hours * 3600 / {"5m": 300, "15m": 900, "1h": 3600}[tf]
+    step = {"1m": 60, "3m": 180, "5m": 300, "15m": 900, "1h": 3600, "4h": 14400}[tf]
+    per_day = hours * 3600 / step
+    if step > 3600:          # 4-hour bars restart each session, so a part bar still counts as one
+        per_day = math.ceil(per_day)
     return 252.0 * per_day
 
 

@@ -20,14 +20,17 @@ import numpy as np
 import pandas as pd
 
 from . import config
+from .bars import BUILT_FROM, resample
 from .markets import MARKETS, Market, get, is_open
 from .kite import KITE, KiteAuthError
 from .upstox import UPSTOX, AuthError
 
 log = logging.getLogger(__name__)
 
-TIMEFRAMES = {"5m": 300, "15m": 900, "1h": 3600, "1d": 86400}
-_TTL = {"5m": 20, "15m": 30, "1h": 60, "1d": 300}
+# bar size in seconds; the UI labels 1d and 1w as 1D and 1W
+TIMEFRAMES = {"1m": 60, "3m": 180, "5m": 300, "15m": 900, "1h": 3600, "4h": 14400, "1d": 86400, "1w": 604800}
+_TTL = {"1m": 10, "3m": 15, "5m": 20, "15m": 30, "1h": 60, "4h": 120, "1d": 300, "1w": 600}
+_DEMO_BARS = 1500                   # demo history per timeframe; 4h and 1W are built from the 1h and 1D series
 _ANNUAL_VOL = {"equities": 0.22, "commodities": 0.28, "forex": 0.08}
 
 
@@ -51,7 +54,7 @@ class _DemoSeries:
             self.drift = self.rng.choice([-1.0, 0.0, 0.0, 1.0]) * self._sigma() * self.rng.uniform(0.05, 0.2)
             self.regime_left = int(self.rng.integers(40, 160))
         self.regime_left -= 1
-        shock = self.rng.standard_t(4) / np.sqrt(2.0)  # fat tails
+        shock = float(np.clip(self.rng.standard_t(4) / np.sqrt(2.0), -8.0, 8.0))  # fat tails, no freak 30-sigma bars
         return self.drift + self._sigma() * shock
 
     def _make_bar(self, ts: int, open_: float) -> dict:
@@ -63,11 +66,15 @@ class _DemoSeries:
         vol = float(self.rng.lognormal(10, 0.5))
         return {"time": ts, "open": open_, "high": high, "low": low, "close": close, "volume": vol}
 
-    def init(self, n: int = 1500) -> None:
+    def _now_bar(self) -> int:
+        step = TIMEFRAMES[self.tf]
+        return int(time.time()) // step * step
+
+    def init(self, n: int = _DEMO_BARS) -> None:
         seed = int(hashlib.sha256(f"{self.market.id}|{self.tf}".encode()).hexdigest()[:8], 16)
         self.rng = np.random.default_rng(seed)
         step = TIMEFRAMES[self.tf]
-        now = int(time.time()) // step * step
+        now = self._now_bar()
         start = now - (n - 1) * step
         price = self.market.demo_price
         rows = []
@@ -79,7 +86,7 @@ class _DemoSeries:
 
     def update(self) -> pd.DataFrame:
         step = TIMEFRAMES[self.tf]
-        now = int(time.time()) // step * step
+        now = self._now_bar()
         last_ts = int(self.bars["time"].iloc[-1])
         rows = []
         price = float(self.bars["close"].iloc[-1])
@@ -287,6 +294,9 @@ class Feed:
         return df
 
     def _demo_bars(self, m: Market, tf: str) -> pd.DataFrame:
+        if tf in BUILT_FROM:
+            # 4h and 1W demo bars are built from the 1h and 1D demo series, the same way as for Kite
+            return resample(self._demo_bars(m, BUILT_FROM[tf]), tf)
         key = (m.id, tf)
         s = self._demo.get(key)
         if s is None:

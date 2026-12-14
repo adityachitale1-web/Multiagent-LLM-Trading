@@ -61,6 +61,9 @@ export const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&a
 
 export const inr = (v, d = 0) => v == null || isNaN(v) ? "—" : "₹" + Number(v).toLocaleString("en-IN", { maximumFractionDigits: d, minimumFractionDigits: d });
 export const num = (v, d = 2) => v == null || isNaN(v) ? "—" : Number(v).toLocaleString("en-IN", { maximumFractionDigits: d, minimumFractionDigits: d });
+// timeframes: the API keeps "1d"/"1w"; charts show them the way traders write them
+export const TF_SECONDS = { "1m": 60, "3m": 180, "5m": 300, "15m": 900, "1h": 3600, "4h": 14400, "1d": 86400, "1w": 604800 };
+export const tfLabel = (t) => ({ "1d": "1D", "1w": "1W" }[t] || t);
 export const pct = (v, d = 2) => v == null || isNaN(v) ? "—" : (v >= 0 ? "+" : "") + Number(v).toFixed(d) + "%";
 export const signed = (v, d = 2) => v == null || isNaN(v) ? "—" : (v >= 0 ? "+" : "") + Number(v).toFixed(d);
 export const cls = (v) => (v > 0 ? "up" : v < 0 ? "down" : "");

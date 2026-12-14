@@ -469,7 +469,7 @@ export function costRate(assetClass, tf, side) {
   const slip = SLIPPAGE[assetClass] ?? 0.0002;
   if (assetClass === "equities") {
     const exch = 0.0000297, sebi = 0.000001;
-    const [brokerage, stt, stamp] = tf === "1d" ? [0, 0.001, side === "buy" ? 0.00015 : 0] : [0.0003, side === "sell" ? 0.00025 : 0, side === "buy" ? 0.00003 : 0];
+    const [brokerage, stt, stamp] = tf === "1d" || tf === "1w" ? [0, 0.001, side === "buy" ? 0.00015 : 0] : [0.0003, side === "sell" ? 0.00025 : 0, side === "buy" ? 0.00003 : 0];
     return brokerage + stt + stamp + exch + sebi + 0.18 * (brokerage + exch + sebi) + slip;
   }
   if (assetClass === "commodities") {
@@ -484,8 +484,11 @@ export const roundTripBps = (ac, tf) => (costRate(ac, tf, "buy") + costRate(ac, 
 // ---------------------------------------------------------------- backtester (backend/backtest.py)
 export function periodsPerYear(tf, assetClass) {
   if (tf === "1d") return 252;
+  if (tf === "1w") return 52;
   const hours = { equities: 6.25, commodities: 23, forex: 24 }[assetClass];
-  return (252 * hours * 3600) / { "5m": 300, "15m": 900, "1h": 3600 }[tf];
+  const step = { "1m": 60, "3m": 180, "5m": 300, "15m": 900, "1h": 3600, "4h": 14400 }[tf];
+  const perDay = (hours * 3600) / step;
+  return 252 * (step > 3600 ? Math.ceil(perDay) : perDay);   // 4-hour bars restart each session
 }
 const r4 = (v) => (typeof v === "number" ? (Number.isFinite(v) ? Math.round(v * 1e4) / 1e4 : null) : v);
 
