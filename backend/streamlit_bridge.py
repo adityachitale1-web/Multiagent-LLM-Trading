@@ -45,7 +45,11 @@ def build_ui_folder(out: Path | None = None) -> Path:
     marker = '<script src="/static/vendor/'
     if marker not in html:
         raise RuntimeError("frontend/index.html no longer has the vendor script tag the Streamlit build looks for")
-    html = html.replace(marker, "<script>window.NAVTARK_STREAMLIT = true;</script>\n  " + marker, 1)
+    # Streamlit puts a component in an iframe with scrolling="no", so the window itself cannot scroll:
+    # make the body the scroll box instead (mouse wheel, trackpad, touch and the keyboard all use it).
+    scroll = ("<style>html { height: 100%; overflow: hidden; } "
+              "body { height: 100%; overflow-y: auto; -webkit-overflow-scrolling: touch; }</style>\n  ")
+    html = html.replace(marker, scroll + "<script>window.NAVTARK_STREAMLIT = true;</script>\n  " + marker, 1)
     (out / "index.html").write_text(html.replace("/static/", ""))
     return out
 
