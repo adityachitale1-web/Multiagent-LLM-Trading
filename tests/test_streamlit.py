@@ -65,6 +65,7 @@ def test_ui_folder_is_self_contained_and_switches_transport(tmp_path):
     html = (out / "index.html").read_text()
     assert "window.NAVTARK_STREAMLIT = true" in html and "/static/" not in html
     assert html.index("NAVTARK_STREAMLIT") < html.index("js/app.js")             # the flag is set before the app loads
+    assert "body { height: 100%; overflow-y: auto;" in html                      # the iframe has scrolling="no": body scrolls
     for f in ("css/app.css", "js/app.js", "js/ui.js", "js/streamlit.js", "vendor/lightweight-charts.standalone.production.js"):
         assert (out / f).is_file()
     assert "streamlit:setComponentValue" in (out / "js" / "streamlit.js").read_text()
