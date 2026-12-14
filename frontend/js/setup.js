@@ -72,21 +72,35 @@ const HOME_MARKETS = ["RELIANCE", "HDFCBANK", "NIFTY50", "GOLD", "CRUDEOIL", "US
 
 // Score every candidate against the answers; returns the best three (at most one per style while
 // there are other styles left) with the reasons each scored.
-export function candidates(templates = []) {
-  const known = new Set(CANDIDATES.map((c) => c.template).filter(Boolean));
-  const extra = templates.filter((t) => !known.has(t.name)).map((t) => {
-    const f = t.fit || {};
-    return { key: t.name, template: t.name, style: f.style || "trend", also: f.also, horizons: f.horizons || ["swing"], risk: f.risk || "normal",
-      level: f.level || "advanced", evidence: !!f.evidence, cross: !!f.cross, why: f.why || t.description || "" };
-  });
-  return [...CANDIDATES.filter((c) => !c.template || templates.some((t) => t.name === c.template) || !templates.length), ...extra];
+// Built-in strategies (by id) and templates (by name) carry `fit` ({style, horizons, risk, level,
+// evidence, why}) from the strategy library; the table above covers the ones from before that existed
+// and is overridden by a strategy's own fit. A built-in strategy wins over a template of the same name.
+export function candidates(templates = [], strategies = []) {
+  const fromFit = (o, f) => ({ ...o, style: f.style || o.style || "trend", also: f.also ?? o.also, horizons: f.horizons || o.horizons || ["swing"],
+    risk: f.risk || o.risk || "normal", level: f.level || o.level || "advanced", evidence: f.evidence ?? o.evidence ?? false,
+    cross: f.cross ?? ((f.markets || []).length > 1 || o.cross), why: f.why || o.why || "" });
+  const out = [], seen = new Set();
+  for (const s of strategies.filter((x) => x.source === "default")) {
+    const base = CANDIDATES.find((c) => c.id === s.id);
+    if (!base && !s.fit) continue;
+    out.push(fromFit(base || { key: s.id, id: s.id, why: s.description }, s.fit || {}));
+    seen.add(s.name); seen.add(s.id);
+  }
+  for (const c of CANDIDATES.filter((x) => x.id && !seen.has(x.id) && !strategies.length)) { out.push(c); seen.add(c.id); }
+  for (const t of templates.length ? templates : CANDIDATES.filter((c) => c.template).map((c) => ({ name: c.template }))) {
+    if (seen.has(t.name)) continue;
+    const base = CANDIDATES.find((c) => c.template === t.name);
+    out.push(fromFit(base || { key: t.name, template: t.name, why: t.description }, t.fit || {}));
+    seen.add(t.name);
+  }
+  return out;
 }
 
 // Every strategy in the library scored against the answers, best first. The first three (`top`) are
 // the recommendation: at most one per style while there are other styles left. The rest (`more`)
 // stay on offer, so the trader can add any of them to the plan.
-export function rankAll(answers, kind, templates = []) {
-  const scored = score(answers, kind, candidates(templates)).sort((x, y) => y.s - x.s);
+export function rankAll(answers, kind, templates = [], strategies = []) {
+  const scored = score(answers, kind, candidates(templates, strategies)).sort((x, y) => y.s - x.s);
   const top = [];
   while (top.length < 3 && scored.length) {
     const used = new Set(top.map((p) => p.c.style));
@@ -98,7 +112,7 @@ export function rankAll(answers, kind, templates = []) {
   return { top: top.map(label), more: scored.sort((x, y) => y.s - x.s).map(label) };
 }
 
-export const recommend = (answers, kind, templates = []) => rankAll(answers, kind, templates).top;
+export const recommend = (answers, kind, templates = [], strategies = []) => rankAll(answers, kind, templates, strategies).top;
 
 function score(answers, kind, list) {
   const a = answers || {}, dd = Number(a.drawdown || 10);
@@ -245,7 +259,7 @@ export async function renderSetup(view, arg) {
   async function drawPlan() {
     body.innerHTML = `<div class="empty">Working out your plan…</div>`;
     const [lib, acct] = await Promise.all([api("/api/strategies"), api("/api/account/hybrid").catch(() => ({}))]);
-    const { top: picks, more } = rankAll(answers, kind, lib.templates);
+    const { top: picks, more } = rankAll(answers, kind, lib.templates, lib.strategies);
     const extra = new Set((saved.plan?.extra || []).filter((k) => more.some((r) => r.c.key === k)));
     const nameOf = (r) => (r.c.id ? lib.strategies.find((z) => z.id === r.c.id)?.name : r.c.template) || r.c.key;
     const plan = planFor(answers, kind, state.markets, acct.starting_capital || 1000000);
