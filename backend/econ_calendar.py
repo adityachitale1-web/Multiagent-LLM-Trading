@@ -122,7 +122,7 @@ class EconCalendar:
     def refresh(self, force: bool = False) -> None:
         if not force and time.time() - self.fetched_at < REFRESH_S:
             return
-        if os.getenv("ECON_CALENDAR_FEED", "1") == "0" or config.DATA_SOURCE == "demo" and not force:
+        if not force and (os.getenv("ECON_CALENDAR_FEED", "1") == "0" or config.DATA_SOURCE == "demo"):
             self.fetched_at = time.time()
             return
         try:
