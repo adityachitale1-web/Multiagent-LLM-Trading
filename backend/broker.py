@@ -7,13 +7,14 @@ converted at the live USD/INR rate. No real money is ever involved.
 """
 from __future__ import annotations
 
+import functools
 import json
 import threading
 import time
 import uuid
 from dataclasses import asdict, dataclass, field
 
-from . import config
+from . import audit, config
 from .costs import cost_rate
 from .feed import FEED
 from .markets import get, is_open
@@ -35,6 +36,8 @@ class Position:
     take_profit: float | None = None
     tag: str = ""         # who opened it (COS, QUANT, you)
     note: str = ""
+    ref: str = ""         # the decision (or trade card) that opened it, for the journal and the audit trail
+    thesis: dict = field(default_factory=dict)   # what the desk expected when it opened: score, stop, target, votes
 
 
 @dataclass
@@ -68,6 +71,23 @@ class Account:
 
 class BrokerError(ValueError):
     pass
+
+
+def _audited(action: str):
+    """Write every broker request and its response (or rejection) to the audit log."""
+    def wrap(fn):
+        @functools.wraps(fn)
+        def inner(self, name, *args, **kwargs):
+            req = {"account": name, "args": list(args), "kwargs": kwargs}
+            try:
+                out = fn(self, name, *args, **kwargs)
+            except BrokerError as e:
+                audit.record("broker", "BROKER", {"action": action, "request": req, "rejected": str(e)}, desk=name)
+                raise
+            audit.record("broker", "BROKER", {"action": action, "request": req, "response": out}, desk=name)
+            return out
+        return inner
+    return wrap
 
 
 class PaperBroker:
@@ -160,9 +180,11 @@ class PaperBroker:
         self.save()
 
     # ---------------------------------------------------------------- trading
+    @_audited("market_order")
     def market_order(self, name: str, market_id: str, side: str, qty: float, leverage: float = 1.0,
                      stop: float | None = None, take_profit: float | None = None, tag: str = "", note: str = "",
-                     tf: str = "1h", price: float | None = None, net: bool | None = None) -> dict:
+                     tf: str = "1h", price: float | None = None, net: bool | None = None, ref: str = "",
+                     thesis: dict | None = None) -> dict:
         """Fill a paper market order.
 
         net=True (the desks): one position per market; an opposite order closes it first.
@@ -209,7 +231,7 @@ class PaperBroker:
                 else:
                     pos = Position(id=uuid.uuid4().hex[:8], market=market_id, qty=signed, entry=px, leverage=leverage,
                                    margin_inr=margin, opened_at=int(time.time()), stop=stop,
-                                   take_profit=take_profit, tag=tag, note=note)
+                                   take_profit=take_profit, tag=tag, note=note, ref=ref, thesis=thesis or {})
                     a.positions.append(pos)
                 fills.append({"action": "open", "market": market_id, "qty": signed, "price": px, "fee_inr": fee,
                               "position_id": pos.id})
@@ -229,13 +251,15 @@ class PaperBroker:
         a.history.append({"market": p.market, "side": "long" if p.qty > 0 else "short", "qty": qty, "entry": p.entry,
                           "exit": px, "opened_at": p.opened_at, "closed_at": int(time.time()), "pnl_inr": pnl - fee,
                           "return_pct": (px / p.entry - 1) * 100 * (1 if p.qty > 0 else -1) * p.leverage,
-                          "reason": reason, "tag": p.tag})
+                          "reason": reason, "tag": p.tag, "position_id": p.id, "ref": p.ref, "note": p.note,
+                          "thesis": p.thesis, "leverage": p.leverage, "stop": p.stop, "take_profit": p.take_profit})
         p.qty -= signed
         p.margin_inr -= margin_back
         if abs(p.qty) < 1e-12:
             a.positions.remove(p)
         return {"action": "close", "market": p.market, "qty": -signed, "price": px, "pnl_inr": pnl - fee, "reason": reason}
 
+    @_audited("close_position")
     def close_position(self, name: str, position_id: str, reason: str = "manual") -> dict:
         with self._lock:
             a = self.accounts[name]
@@ -246,6 +270,7 @@ class PaperBroker:
             self.save()
             return out
 
+    @_audited("close_market")
     def close_market(self, name: str, market_id: str, reason: str) -> dict | None:
         with self._lock:
             a = self.accounts[name]
@@ -256,6 +281,7 @@ class PaperBroker:
             self.save()
             return out
 
+    @_audited("place_pending")
     def place_pending(self, name: str, market_id: str, side: str, qty: float, type_: str, price: float,
                       leverage: float = 1.0, stop: float | None = None, take_profit: float | None = None,
                       tag: str = "") -> dict:
@@ -274,6 +300,7 @@ class PaperBroker:
             a.orders = [o for o in a.orders if o.id != order_id]
             self.save()
 
+    @_audited("set_tp_sl")
     def set_tp_sl(self, name: str, position_id: str, stop: float | None, take_profit: float | None) -> None:
         with self._lock:
             p = next((x for x in self.accounts[name].positions if x.id == position_id), None)
@@ -306,6 +333,8 @@ class PaperBroker:
                         events.append({"account": n, "type": "take_profit", **self._close(a, p, abs(p.qty), px, "target")})
             if events:
                 self.save()
+        for ev in events:
+            audit.record("broker", "BROKER", {"action": "trigger", "response": ev}, desk=ev.get("account"))
         return events
 
 

@@ -62,6 +62,23 @@ AGENT_PROVIDER = os.getenv("AGENT_PROVIDER", "offline").lower()
 COS_PROVIDER = os.getenv("COS_PROVIDER", os.getenv("AGENT_PROVIDER", "offline")).lower()
 ANTHROPIC_MODEL = os.getenv("ANTHROPIC_MODEL", "claude-opus-5-5")
 ANTHROPIC_EFFORT = os.getenv("ANTHROPIC_EFFORT", "low")
+
+# Latency and cost routing (llm.py): high-frequency monitoring and parsing (TECH, NEWS, FUND, the
+# BULL/BEAR debate, the journal) goes to a fast, low-cost model; final trade synthesis (COS) and macro
+# synthesis go to the larger reasoning model above. Set ROUTE_FAST_MODEL to the same id as
+# ANTHROPIC_MODEL to turn routing off.
+ROUTE_FAST_MODEL = os.getenv("ROUTE_FAST_MODEL", "claude-haiku-5-5")
+ROUTE_FAST_EFFORT = os.getenv("ROUTE_FAST_EFFORT", "low")
+ROUTE_DEEP_AGENTS = {a.strip().upper() for a in os.getenv("ROUTE_DEEP_AGENTS", "COS,MACRO").split(",") if a.strip()}
+# USD per million tokens (input, output), Anthropic list prices as of Dec 2026; used for the cost column
+# of the audit log only. Override with MODEL_PRICES="model:in:out,model:in:out".
+MODEL_PRICES = {"claude-opus-5-5": (4.0, 20.0), "claude-sonnet-5-5": (2.0, 10.0), "claude-haiku-5-5": (0.10, 0.50)}
+for _item in filter(None, os.getenv("MODEL_PRICES", "").split(",")):
+    try:
+        _mid, _pin, _pout = _item.split(":")
+        MODEL_PRICES[_mid.strip()] = (float(_pin), float(_pout))
+    except ValueError:
+        pass
 OLLAMA_URL = os.getenv("OLLAMA_URL", "http://localhost:11434")
 OLLAMA_MODEL = os.getenv("OLLAMA_MODEL", "qwen2.5:7b-instruct")
 

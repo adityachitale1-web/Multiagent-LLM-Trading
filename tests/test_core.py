@@ -128,7 +128,7 @@ def test_llm_path_with_stub(monkeypatch):
         label = "stub"
         last_error = None
 
-        async def json(self, system, prompt, schema, max_tokens=1500):
+        async def json(self, system, prompt, schema, max_tokens=1500, agent=None):
             props = schema["properties"]
             if "action" in props:
                 return {"action": "buy", "conviction": 0.6, "rationale": "stub", "say": "Buying.", "minority_report": "BEAR: risk"}
