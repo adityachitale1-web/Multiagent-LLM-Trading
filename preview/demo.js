@@ -396,7 +396,28 @@ async function runTest(s, b, saved) {
 const tick0 = () => sleep(20);     // let the page paint between heavy steps
 
 // ------------------------------------------------------------------ routes
+// The Setup tab's profile per user, kept in this browser (the app keeps it on the server, backend/profile.py).
+// When the preview's sign-in has a user, their sign-up choice of retail or institutional wins (locked).
+const readLS = (k, d) => { try { return JSON.parse(localStorage.getItem(k) || "null") ?? d; } catch (e) { return d; } };
+let PROFILES = readLS("navtark.preview.profiles", {});
+const keepProfiles = () => { try { localStorage.setItem("navtark.preview.profiles", JSON.stringify(PROFILES)); } catch (e) { /* storage off: keep it for this visit */ } };
+function profileUser() {
+  const u = readLS("navtark_demo_user", null);
+  if (!u) return { id: "local", kind: null };
+  const kind = readLS("navtark_demo_users", {})[u.id]?.profile || u.profile || null;
+  return { id: u.id, kind: ["retail", "institutional"].includes(kind) ? kind : null };
+}
+const profileOut = () => { const u = profileUser(), rec = PROFILES[u.id] || null;
+  return { user: u.id, kind: u.kind || rec?.profile || null, locked: !!u.kind, profile: rec }; };
+
 const routes = [
+  ["GET", /^\/api\/profile$/, () => profileOut()],
+  ["PUT", /^\/api\/profile$/, (m, b) => {
+    if (!["retail", "institutional"].includes(b.profile)) fail("profile must be one of: retail, institutional");
+    const u = profileUser();
+    PROFILES[u.id] = { profile: u.kind || b.profile, answers: b.answers || {}, plan: b.plan || {}, updated_at: Date.now() / 1000 }; keepProfiles(); return profileOut();
+  }],
+  ["DELETE", /^\/api\/profile$/, () => { delete PROFILES[profileUser().id]; keepProfiles(); return { ok: true }; }],
   ["GET", /^\/api\/markets$/, () => D.markets],
   ["GET", /^\/api\/status$/, () => ({ ...D.status, data_source: "demo", preview: true, live: false, provider: "demo", kite: { configured: false, connected: false }, upstox: { configured: false, connected: false } })],
   ["GET", /^\/api\/quotes$/, () => Object.values(Q).map((q) => ({ ...q }))],

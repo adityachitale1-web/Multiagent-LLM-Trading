@@ -1,6 +1,7 @@
 import { api, $, $$, h, esc, num, pct, cls, toast, makeChart, timeStr } from "./ui.js";
 import { state } from "./app.js";
 import { openChat } from "./chat.js";
+import { can, profile } from "./profile.js";
 
 const day = (ts) => new Date(ts * 1000).toLocaleDateString([], { year: "numeric", month: "short", day: "numeric" });
 const copy = (x) => JSON.parse(JSON.stringify(x));
@@ -45,7 +46,7 @@ function stepper(el, { min, max, step, value, unit = "", clock = false }, set) {
   box.onchange = () => put(parseFloat(box.value));
 }
 
-export async function renderStrategies(view) {
+export async function renderStrategies(view, arg) {
   let data = await api("/api/strategies");
   let selId = data.strategies[0]?.id;
   let form = null, filter = "all";
@@ -61,7 +62,7 @@ export async function renderStrategies(view) {
     $("#sfilter").innerHTML = FILTERS.map(([k, t]) => `<button type="button" class="${k === filter ? "on" : ""}" data-f="${k}">${t}</button>`).join("");
     $$("#sfilter button").forEach((b) => (b.onclick = () => { filter = b.dataset.f; drawList(); }));
     $("#slist").innerHTML = shown.map((s) => `<div class="scard ${s.id === selId ? "sel" : ""}" data-id="${s.id}">
-      <b>${esc(s.name)}</b><span class="badge">${SOURCE[s.source] || SOURCE.rules}</span>
+      <b>${esc(s.name)}</b><span class="badge">${SOURCE[s.source] || SOURCE.rules}</span>${(profile().profile?.plan?.strategies || []).includes(s.id) ? `<span class="badge rec">recommended for you</span>` : ""}
       <small>${esc(s.description || "")}</small>
       ${fitTags(s.fit).length ? `<small class="sfit">${fitTags(s.fit).map(esc).join(" · ")}</small>` : ""}
       ${s.last_backtest?.summary ? `<small>Last test ${s.last_backtest.summary.market} ${s.last_backtest.summary.tf}: ${s.last_backtest.summary.trades ? `Sharpe <b class="${cls(s.last_backtest.summary.sharpe)}">${num(s.last_backtest.summary.sharpe)}</b>, return ${pct(s.last_backtest.summary.total_return_pct, 1)}, ${s.last_backtest.summary.trades} trades` : `<b class="down">no trades</b>`}</small>` : ""}
@@ -126,7 +127,7 @@ export async function renderStrategies(view) {
         <div class="sf-row"><div class="seg sf-days"></div><button type="button" class="btn sf-run">Run test</button></div>
         <div class="sf-on">Tests on <select class="sf-mkt">${state.markets.map((m) => `<option value="${m.id}">${m.id} · ${esc(m.name)}</option>`).join("")}</select>
           <select class="sf-tf">${state.timeframes.map((t) => `<option>${t}</option>`).join("")}</select> bars</div>
-        <div class="sf-on"><label><input type="checkbox" class="sf-tune"> Let the AI tune the settings</label> <label><input type="checkbox" class="sf-wf"> Walk-forward</label> <span class="dim sf-allonly"></span></div>
+        <div class="sf-on" ${can("tuning") ? "" : "hidden"}><label><input type="checkbox" class="sf-tune"> Let the AI tune the settings</label> <label><input type="checkbox" class="sf-wf"> Walk-forward</label> <span class="dim sf-allonly"></span></div>
         <div class="sf-help">See how this strategy would have traded on past prices, after Indian trading costs, with every order filled at the next bar's open.</div>
         <div class="sf-out"></div></div></div>
       <div class="sf-foot">
@@ -340,6 +341,7 @@ export async function renderStrategies(view) {
   }
   const startNew = () => pickType((t) => openNew({ ...blank(), ...t, type: t.name }, { source: "ready" }));
   $("#newbtn").onclick = startNew;
+  if (arg === "new") { history.replaceState(null, "", "#strategies"); startNew(); }   // from the Setup tab
 
   function wordsFlow() {
     const bg = modal(`<h3>Describe your strategy</h3>
