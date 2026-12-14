@@ -13,7 +13,6 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
 from . import backtest, chat, config, llm, strategy_ai, tracing, tuner
-from . import audit, controls, guardrails  # traceability, guardrails and execution controls
 from .broker import ACCOUNTS, BROKER, BrokerError
 from .costs import round_trip_bps
 from .desk import BUS, DEFAULT_SETTINGS, DESKS, runner
@@ -39,7 +38,11 @@ async def lifespan(app: FastAPI):
 
 app = FastAPI(title="Navtark: multi-agent LLM trading desk (paper)", lifespan=lifespan)
 FRONT = config.ROOT / "frontend"
-app.include_router(controls.router)      # audit log, verified math, calendar, correlation, trade cards, journal
+
+# traceability, guardrails and execution controls: audit log, verified math, calendar, correlation,
+# trade cards, journal, knowledge base (routes in controls.py)
+from . import audit, controls, guardrails  # noqa: E402
+app.include_router(controls.router)
 
 
 def _err(e: Exception, code: int = 400):
