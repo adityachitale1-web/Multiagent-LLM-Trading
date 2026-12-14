@@ -8,7 +8,9 @@ const NAMES = { upstox: "Upstox", kite: "Kite" };
 const LIVE_PICK = "navtark_live_source";         // which broker "Live" means on this browser (default Upstox)
 let ctx = { status: {}, isAdmin: () => false, refresh: async () => {} };
 
-const liveSource = () => localStorage.getItem(LIVE_PICK) || "upstox";
+// the broker "Live" uses: the one picked in the panel, else the one with keys on this server (Upstox first)
+const liveSource = () => localStorage.getItem(LIVE_PICK)
+  || ["upstox", "kite"].find((k) => ctx.status[k]?.configured) || "upstox";
 const modeOf = (s) => (s.data_source === "demo" ? "demo" : "live");
 // the broker that "Live" is waiting for: the chosen one, or for "auto" the first with keys
 const wanted = (s) => (s.data_source === "auto" ? ["upstox", "kite"].find((k) => s[k]?.configured) || "upstox" : s.data_source);
@@ -44,6 +46,8 @@ async function setSource(source) {
 
 async function switchMode(mode) {
   const s = ctx.status;
+  // the preview page has no server and cannot reach a broker: say so instead of seeming to do nothing
+  if (isPreview && mode === "live") return openDataPanel();
   if (mode === modeOf(s)) { if (mode === "live" && !s.live) openDataPanel(); return; }
   if (!ctx.isAdmin()) return toast("Only an admin (Aditya, Geetanjali or Karan) switches between live and demo prices.", true);
   try {
@@ -92,7 +96,10 @@ export function openDataPanel() {
     $(".modal", bg).innerHTML = `
       <h3>Market data</h3>
       <p class="muted">Paper money only. ${NAMES.upstox} and ${NAMES.kite} are used for prices and candles; no order is ever sent to a broker.</p>
-      ${isPreview ? `<div class="notice">This preview page cannot reach Upstox, so it always shows recorded demo prices. Live mode works in the app on your computer (or the Streamlit app) after the Upstox login.</div>` : ""}
+      ${isPreview ? `<div class="notice bad"><b>Live prices cannot run in this preview.</b> It is a page inside Claude with no server, so it cannot reach Upstox or Kite and always shows recorded demo prices. To go live, run the app on your computer:
+        <ol style="margin:6px 0 0;padding-left:18px"><li>In a terminal, open the project folder and run <span class="mono">python run.py</span>.</li>
+        <li>Open <span class="mono">http://127.0.0.1:8000</span> and sign in as an admin.</li>
+        <li>Press <b>Live</b>, choose the broker whose keys are in your <span class="mono">.env</span>, press <b>Connect</b> and log in (once a day).</li></ol></div>` : ""}
       <div class="ds-row" style="margin:12px 0 6px">
         <div class="seg">${["live", "demo"].map((m) => `<button class="${mode === m ? "on" : ""}" data-mode="${m}" ${admin ? "" : "disabled"}>${m === "live" ? "● Live prices" : "Demo prices"}</button>`).join("")}</div>
         <span class="spacer"></span>
