@@ -233,9 +233,19 @@ for commodity futures use Kite's continuous series. If a market has no live data
 exchange is not enabled on your Zerodha account, or the app is on the free plan), that market stays
 on demo data and the chip says how many are affected; hover it for the reason.
 
-With `DATA_SOURCE=auto` (the default) the app uses Kite when you are logged in to it, otherwise
-Upstox when you are logged in to that, otherwise demo data. `DATA_SOURCE=kite` or `upstox` forces
-one of them with no demo fallback.
+### Live / Demo switch
+
+The **Live | Demo** control in the top bar switches the whole app (charts, quotes, AI desks,
+backtests) between live broker prices and demo prices. Only admins can switch it; the choice is kept
+in `data/data_source.json` across restarts. Click the data chip next to it for the **Market data**
+panel: which broker to use when live (Upstox by default, Kite, or whichever is logged in), the
+Connect / Log out buttons, the redirect URL each broker must have, exchange hours, and any market
+that fell back to demo prices with the reason.
+
+Under the hood this sets `DATA_SOURCE`: `upstox` or `kite` uses that broker only, `auto` uses Kite
+when you are logged in to it, otherwise Upstox, and `demo` uses the synthetic feed. A market the
+broker cannot price (for example MCX not enabled on your account) shows demo prices, marked "Demo
+data" on its chart. `DATA_SOURCE=demo` in the environment always wins (tests, offline work).
 
 ### Live prices from Upstox (free, the alternative)
 
@@ -245,12 +255,14 @@ a real order.
 1. Open an Upstox account if you don't have one, then go to
    [Upstox developer apps](https://account.upstox.com/developer/apps) and create an app.
 2. Set its **redirect URL** to `http://127.0.0.1:8000/api/upstox/callback` exactly.
-3. Copy `.env.example` to `.env` and fill in `UPSTOX_API_KEY` and `UPSTOX_API_SECRET`. Keep `.env`
-   private (it is git-ignored); never paste the secret into chats or commits.
-4. Run `python run.py`, open the app and click the **DEMO DATA · Connect Upstox** chip at the top.
-   Log in on Upstox's page; you come back to the app and the chip turns to **LIVE · Upstox**.
+3. Run `python connect_upstox.py` and paste the API key and secret when asked (typing is hidden;
+   they go into `.env`, which git ignores). Or copy `.env.example` to `.env` and fill in
+   `UPSTOX_API_KEY` and `UPSTOX_API_SECRET` yourself. Never paste the secret into chats or commits.
+4. Run `python run.py`, open the app, press **Live** in the top bar, then **Connect Upstox** in the
+   Market data panel. Log in on Upstox's page; you come back to the app and the chip shows
+   **Upstox · streaming**.
 
-Upstox tokens expire every night (about 03:30 IST), so click the chip once each day. The token is
+Upstox tokens expire every night (about 03:30 IST), so log in once each day. The token is
 stored only in `data/upstox_token.json` on your machine.
 
 What comes from Upstox: historical and intraday candles (5m, 15m, 1h, 1d), and live prices over

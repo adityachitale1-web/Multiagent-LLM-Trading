@@ -403,8 +403,19 @@ const ADMIN_ONLY = [
   ["POST", /^\/api\/providers$/], ["POST", /^\/api\/account\/[^/]+\/reset$/],
   ["POST", /^\/api\/account\/(?!manual$)[^/]+\/close-all$/], ["POST", /^\/api\/positions\/(?!manual\/)[^/]+\/.+$/],
   ["DELETE", /^\/api\/orders\/(?!manual\/)[^/]+\/.+$/], ["POST", /^\/api\/desk\/[^/]+\/settings$/],
-  ["GET", /^\/api\/admin(\/.*)?$/], ["POST", /^\/api\/admin(\/.*)?$/],
+  ["GET", /^\/api\/admin(\/.*)?$/], ["POST", /^\/api\/admin(\/.*)?$/], ["POST", /^\/api\/data\/source$/],
 ];
+const previewStatus = () => ({ ...D.status, data_source: store("navtark_demo_source") || "demo", preview: true, live: false, provider: "demo",
+  kite: { configured: false, connected: false }, upstox: { configured: false, connected: false }, data_errors: {}, sessions: sessionsNow() });
+// exchange sessions in IST, Monday to Friday, as backend/markets.py is_open
+function sessionsNow() {
+  const ist = new Date(Date.now() + 330 * 60000), wd = ist.getUTCDay(), t = ist.getUTCHours() * 60 + ist.getUTCMinutes();
+  const mo = ist.getUTCMonth() + 1, winter = [11, 12, 1, 2].includes(mo) || (mo === 3 && ist.getUTCDate() < 10);
+  const open = (a, b) => wd >= 1 && wd <= 5 && t >= a && t < b;
+  return { equities: { label: "NSE stocks and indices", hours: "9:15 AM to 3:30 PM IST", open: open(555, 930) },
+    forex: { label: "NSE currency futures", hours: "9:00 AM to 5:00 PM IST", open: open(540, 1020) },
+    commodities: { label: "MCX commodities", hours: "9:00 AM to 11:30 PM IST (11:55 PM in winter)", open: open(540, winter ? 1435 : 1410) } };
+}
 const store = (k, v) => (v === undefined ? JSON.parse(localStorage.getItem(k) || "null") : localStorage.setItem(k, JSON.stringify(v)));
 const me = () => store("navtark_demo_user");
 const users = () => store("navtark_demo_users") || {};
@@ -467,7 +478,13 @@ const routes = [
   }],
   ["DELETE", /^\/api\/profile$/, () => { delete PROFILES[profileUser().id]; keepProfiles(); return { ok: true }; }],
   ["GET", /^\/api\/markets$/, () => D.markets],
-  ["GET", /^\/api\/status$/, () => ({ ...D.status, data_source: "demo", preview: true, live: false, provider: "demo", kite: { configured: false, connected: false }, upstox: { configured: false, connected: false } })],
+  ["GET", /^\/api\/status$/, () => previewStatus()],
+  // the Live / Demo switch: the preview can remember the choice but cannot reach Upstox, so prices stay demo
+  ["POST", /^\/api\/data\/source$/, (m, b) => {
+    if (!["auto", "upstox", "kite", "demo"].includes(b.source)) fail("data source must be auto, upstox, kite or demo");
+    store("navtark_demo_source", b.source);
+    return previewStatus();
+  }],
   ["GET", /^\/api\/quotes$/, () => Object.values(Q).map((q) => ({ ...q }))],
   ["GET", /^\/api\/quote\/(\w+)$/, (m) => ({ ...(Q[m[1]] || fail("Unknown market")) })],
   ["GET", /^\/api\/candles\/(\w+)$/, (m, b, qs) => {

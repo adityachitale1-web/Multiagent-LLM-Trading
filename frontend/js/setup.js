@@ -356,7 +356,7 @@ export async function renderSetup(view, arg) {
     const k = kind || "retail";
     body.innerHTML = `<div class="panel panel-b">
       <h3 style="margin-top:0">How the dashboard works</h3>
-      <p class="muted">Everything runs on paper money: no real order is ever sent. Prices are live from Kite or Upstox when you log in (the data chip at the top), otherwise recorded demo prices.${kind ? ` Tips below are for a <b>${esc(PROFILES[k].label.toLowerCase())}</b>.` : ""}</p>
+      <p class="muted">Everything runs on paper money: no real order is ever sent. Prices are live from Upstox (or Kite) when an admin switches the <b>Live / Demo</b> control at the top to Live and logs in, otherwise demo prices.${kind ? ` Tips below are for a <b>${esc(PROFILES[k].label.toLowerCase())}</b>.` : ""}</p>
       <div class="su-guide">${GUIDE.map(([r, ico, name, text, tips]) => `<div class="su-gcard" data-r="${r}"><div class="su-gi">${ico}</div><div><b>${name}</b><p>${esc(text)}</p>
         ${kind ? `<p class="su-tip">${esc(tips[k] || "")}</p>` : ""}</div></div>`).join("")}</div>
       <div class="foot">${kind ? "" : `<button class="btn primary" id="su-start">Choose my profile →</button>`}</div></div>`;

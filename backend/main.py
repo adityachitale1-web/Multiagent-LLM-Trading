@@ -31,6 +31,7 @@ logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
+    FEED.load_saved_source()
     task = asyncio.create_task(runner())
     asyncio.get_running_loop().run_in_executor(None, FEED.start_stream)
     yield
@@ -208,7 +209,24 @@ def status():
             "agent_error": llm.AGENT_LLM.last_error, "cos_error": llm.COS_LLM.last_error,
             "base_currency": config.BASE_CURRENCY, "paper_only": True,
             "live": FEED.live(), "provider": FEED.source_label(), "kite": KITE.status(), "upstox": UPSTOX.status(), "data_errors": dict(list(FEED.errors.items())[:10]),
+            "sessions": FEED.sessions(),
             "chat": {"claude": chat.available(), "model": config.ANTHROPIC_MODEL}, "tracing": tracing.status()}
+
+
+# ------------------------------------------------------------------ Live / Demo data switch
+class DataSourceIn(BaseModel):
+    source: str        # "upstox", "kite", "auto" (whichever broker is logged in) or "demo"
+
+
+@app.post("/api/data/source")
+async def set_data_source(body: DataSourceIn):
+    try:
+        FEED.set_source(body.source)
+    except ValueError as e:
+        _err(e)
+    asyncio.get_running_loop().run_in_executor(None, FEED.start_stream)
+    BUS.publish({"type": "data_source", "source": config.DATA_SOURCE})
+    return status()
 
 
 # ------------------------------------------------------------------ Kite login (data only)

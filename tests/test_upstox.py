@@ -172,3 +172,51 @@ def test_sessions():
     assert is_open(get("GOLD"), tue(23, 40))          # MCX winter close 23:55
     assert not is_open(get("USDINR"), tue(17, 30))
     assert not is_open(get("RELIANCE"), dt.datetime(2026, 12, 12, 11, 0, tzinfo=ist))   # Saturday
+
+
+def test_live_demo_switch_is_saved_and_falls_back_per_market(up, monkeypatch, tmp_path):
+    monkeypatch.setattr(config, "DATA_SOURCE", "demo")
+    f = Feed(upstox=up, kite=None)
+    f.mode_file = tmp_path / "data_source.json"
+    assert f.source_label() == "demo"
+    f.set_source("upstox")                                   # admin presses Live
+    assert config.DATA_SOURCE == "upstox" and f.source_label() == "upstox"
+    assert f.candles("RELIANCE", "1d")[1] == "upstox"
+    # a market Upstox cannot price stays on demo prices (labelled), instead of breaking the page
+    def no_key(spec):
+        raise RuntimeError("instrument not found")
+    monkeypatch.setattr(up, "resolve", no_key)
+    f.clear_cache()
+    assert f.candles("RELIANCE", "1h")[1] == "demo" and "RELIANCE" in f.errors
+    f.set_source("demo")
+    assert not f.live()
+    with pytest.raises(ValueError):
+        f.set_source("yahoo")
+    # the choice survives a restart, unless DATA_SOURCE=demo is set in the environment
+    f.set_source("upstox")
+    monkeypatch.setattr(config, "DATA_SOURCE", "auto")
+    f.load_saved_source()
+    assert config.DATA_SOURCE == "upstox"
+    monkeypatch.setattr(config, "DATA_SOURCE", "demo")
+    f.load_saved_source()
+    assert config.DATA_SOURCE == "demo"
+
+
+def test_status_has_sessions_and_switch_is_admin_only():
+    from backend import auth
+    from backend.feed import FEED
+    assert set(FEED.sessions()) == {"equities", "forex", "commodities"}
+    assert auth.needs_admin("POST", "/api/data/source")
+
+
+def test_data_source_endpoint(monkeypatch, tmp_path):
+    from fastapi.testclient import TestClient
+    from backend.feed import FEED
+    from backend.main import app
+    monkeypatch.setattr(config, "DATA_SOURCE", "demo")
+    monkeypatch.setattr(FEED, "mode_file", tmp_path / "data_source.json")
+    c = TestClient(app)
+    r = c.post("/api/data/source", json={"source": "upstox"})
+    assert r.status_code == 200 and r.json()["data_source"] == "upstox" and "commodities" in r.json()["sessions"]
+    assert c.post("/api/data/source", json={"source": "nope"}).status_code == 400
+    assert c.post("/api/data/source", json={"source": "demo"}).json()["live"] is False

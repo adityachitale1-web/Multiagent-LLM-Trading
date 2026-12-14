@@ -33,9 +33,12 @@ if _shared != "0":
     _load_env_file(Path(_shared) if _shared else ROOT / ".env.shared")
 
 # Market data: "auto" uses Kite when you are logged in to it, else Upstox when logged in, else the
-# demo feed; "kite" or "upstox" uses that one only (no demo fallback); "demo" forces the synthetic
-# feed (offline development).
+# demo feed; "kite" or "upstox" uses that one only (a market it cannot price shows demo prices, marked
+# as such); "demo" forces the synthetic feed (offline development). An admin can switch this from the
+# app (the Live / Demo control in the top bar); the choice is kept in data/data_source.json and wins
+# over this setting unless DATA_SOURCE is set to demo.
 DATA_SOURCE = os.getenv("DATA_SOURCE", "auto").lower()
+DATA_SOURCES = ("auto", "upstox", "kite", "demo")
 
 # Zerodha Kite Connect (data APIs only; needs the paid Connect plan). Create an app at
 # https://developers.kite.trade with the redirect URL below, then put its key and secret in .env
