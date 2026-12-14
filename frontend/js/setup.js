@@ -18,7 +18,7 @@ export const QUESTIONS = [
     ["intraday", "Within the day", "In and out before the close"],
     ["swing", "A few days to a few weeks", "Swing trades"],
     ["position", "Weeks to months", "Position trades that ride a trend"]] },
-  { id: "drawdown", q: "How far could your account fall from its peak before you would stop?", options: [
+  { id: "drawdown", q: "What is the largest drawdown (fall from your account's peak) you could live with before you would stop?", options: [
     ["5", "About 5%", "Small dips only"], ["10", "About 10%", "A normal bad month"],
     ["20", "About 20%", "A rough quarter"], ["30", "30% or more", "I can sit through deep falls"]] },
   { id: "markets", q: "Which markets do you want to trade?", multi: true, options: [
@@ -36,7 +36,7 @@ export const QUESTIONS = [
     ["signals", "Give me signals, I decide", "The desk suggests, I place the trades myself"],
     ["auto", "Let the desk trade for me", "Paper money only: the desk opens and closes trades on its own"]] },
   { id: "watch", q: "How many markets do you want to watch at once?", options: [
-    ["few", "Two or three", "Focus"], ["handful", "About six", "A small basket"], ["all", "As many as possible", "Broad diversification"]] },
+    ["few", "Two or three (Recommended)", "Focus: easier to follow every call"], ["handful", "About six", "A small basket"], ["all", "As many as possible", "Broad diversification"]] },
   { id: "own", q: "Do you already have your own strategy?", options: [
     ["none", "No", "Recommend strategies for me"],
     ["words", "Yes, as an idea in words", "I can describe it, but have no exact rules"],
@@ -72,9 +72,37 @@ const HOME_MARKETS = ["RELIANCE", "HDFCBANK", "NIFTY50", "GOLD", "CRUDEOIL", "US
 
 // Score every candidate against the answers; returns the best three (at most one per style while
 // there are other styles left) with the reasons each scored.
-export function recommend(answers, kind) {
+export function candidates(templates = []) {
+  const known = new Set(CANDIDATES.map((c) => c.template).filter(Boolean));
+  const extra = templates.filter((t) => !known.has(t.name)).map((t) => {
+    const f = t.fit || {};
+    return { key: t.name, template: t.name, style: f.style || "trend", also: f.also, horizons: f.horizons || ["swing"], risk: f.risk || "normal",
+      level: f.level || "advanced", evidence: !!f.evidence, cross: !!f.cross, why: f.why || t.description || "" };
+  });
+  return [...CANDIDATES.filter((c) => !c.template || templates.some((t) => t.name === c.template) || !templates.length), ...extra];
+}
+
+// Every strategy in the library scored against the answers, best first. The first three (`top`) are
+// the recommendation: at most one per style while there are other styles left. The rest (`more`)
+// stay on offer, so the trader can add any of them to the plan.
+export function rankAll(answers, kind, templates = []) {
+  const scored = score(answers, kind, candidates(templates)).sort((x, y) => y.s - x.s);
+  const top = [];
+  while (top.length < 3 && scored.length) {
+    const used = new Set(top.map((p) => p.c.style));
+    scored.sort((x, y) => (y.s - (used.has(y.c.style) ? 1.5 : 0)) - (x.s - (used.has(x.c.style) ? 1.5 : 0)));
+    top.push(scored.shift());
+  }
+  const best = top[0]?.s || 1;
+  const label = (p) => ({ ...p, fit: p.s >= Math.max(5, best * 0.8) ? "Strong fit" : p.s >= 2.5 ? "Good fit" : p.s >= 0 ? "Fair fit" : "Weak fit" });
+  return { top: top.map(label), more: scored.sort((x, y) => y.s - x.s).map(label) };
+}
+
+export const recommend = (answers, kind, templates = []) => rankAll(answers, kind, templates).top;
+
+function score(answers, kind, list) {
   const a = answers || {}, dd = Number(a.drawdown || 10);
-  const scored = CANDIDATES.map((c) => {
+  return list.map((c) => {
     let s = 0; const why = [];
     const add = (pts, text) => { s += pts; if (pts > 0 && text) why.push(text); };
     if (a.style === c.style) add(3, `matches your view that ${{ trend: "trends persist", reversion: "prices snap back", breakout: "big moves start with a breakout" }[c.style]}`);
@@ -93,15 +121,7 @@ export function recommend(answers, kind) {
     if (kind === "retail" && c.level === "simple") add(0.5);
     if ((a.markets || []).length > 1 && c.cross) add(0.5, "works across asset classes");
     return { c, s, why };
-  }).sort((x, y) => y.s - x.s);
-  const picks = [];
-  while (picks.length < 3 && scored.length) {
-    const used = new Set(picks.map((p) => p.c.style));
-    scored.sort((x, y) => (y.s - (used.has(y.c.style) ? 1.5 : 0)) - (x.s - (used.has(x.c.style) ? 1.5 : 0)));
-    picks.push(scored.shift());
-  }
-  const top = picks[0]?.s || 1;
-  return picks.map((p) => ({ ...p, fit: p.s >= Math.max(5, top * 0.8) ? "Strong fit" : p.s >= 2.5 ? "Good fit" : "Fair fit" }));
+  });
 }
 
 // Desk settings that follow from the answers, within the profile's limits.
@@ -225,7 +245,9 @@ export async function renderSetup(view, arg) {
   async function drawPlan() {
     body.innerHTML = `<div class="empty">Working out your plan…</div>`;
     const [lib, acct] = await Promise.all([api("/api/strategies"), api("/api/account/hybrid").catch(() => ({}))]);
-    const picks = recommend(answers, kind);
+    const { top: picks, more } = rankAll(answers, kind, lib.templates);
+    const extra = new Set((saved.plan?.extra || []).filter((k) => more.some((r) => r.c.key === k)));
+    const nameOf = (r) => (r.c.id ? lib.strategies.find((z) => z.id === r.c.id)?.name : r.c.template) || r.c.key;
     const plan = planFor(answers, kind, state.markets, acct.starting_capital || 1000000);
     const mine = lib.strategies.filter((s) => s.source !== "default");
     const keep = new Set(mine.filter((s) => (saved.plan?.own || []).includes(s.id)).map((s) => s.id));
@@ -251,7 +273,11 @@ export async function renderSetup(view, arg) {
             <p>${esc(r.c.why)}.</p>
             ${r.why.length ? `<ul>${r.why.slice(0, 3).map((w) => `<li>${esc(w[0].toUpperCase() + w.slice(1))}</li>`).join("")}</ul>` : ""}
           </div>`;
-        }).join("")}</div></div>
+        }).join("")}</div>
+        <div class="panel-h su-more-h">More strategies that suit you <span class="sub">${more.length} more in the library, best fit first. Tick any to add them to your plan.</span></div>
+        <div class="panel-b su-more">${more.map((r) => `<label class="su-mrow" title="${esc(r.c.why)}"><input type="checkbox" data-k="${esc(r.c.key)}" ${extra.has(r.c.key) ? "checked" : ""}>
+          <span><b>${esc(nameOf(r))}</b><small>${esc(r.c.why)}</small></span>
+          <span class="su-tags">${esc(r.c.style)} · ${esc(r.c.horizons.join(", "))}</span><span class="pill ${r.fit === "Strong fit" ? "buy" : r.fit === "Weak fit" ? "sell" : "hold"}">${r.fit}</span></label>`).join("")}</div></div>
       <div class="su-side">
         <div class="panel"><div class="panel-h">Desk settings <span class="sub">${deskName[plan.desk]}</span></div><div class="panel-b">
           <div class="kv">Profile<b style="color:${x.color}">${x.icon} ${esc(x.label)}</b></div>
@@ -276,6 +302,7 @@ export async function renderSetup(view, arg) {
         <button class="btn" id="su-retake">Retake the quiz</button>
         <button class="btn primary" id="su-applybtn">${runsDesks ? "Apply my plan" : "Save my plan"}</button></div>`;
 
+    $$(".su-more input", body).forEach((c) => (c.onchange = () => (c.checked ? extra.add(c.dataset.k) : extra.delete(c.dataset.k))));
     $$(".su-own input", body).forEach((c) => (c.onchange = () => (c.checked ? keep.add(c.dataset.id) : keep.delete(c.dataset.id))));
     if ($("#su-claude", body)) $("#su-claude", body).onclick = () => openChat("Here is my trading strategy in my own words: ");
     if ($("#su-form", body)) $("#su-form", body).onclick = () => (location.hash = "#strategies/new");
@@ -284,7 +311,7 @@ export async function renderSetup(view, arg) {
       e.target.disabled = true;
       try {
         const ids = [];
-        for (const r of picks) {
+        for (const r of [...picks, ...more.filter((x) => extra.has(x.c.key))]) {
           if (r.c.id) { ids.push(r.c.id); continue; }
           const t = lib.templates.find((z) => z.name === r.c.template);
           const s = await api("/api/strategies", { method: "POST", body: { name: t.name, source: "ready",
@@ -298,7 +325,7 @@ export async function renderSetup(view, arg) {
           if (autonomous) await api(`/api/desk/${desk}/start`, { method: "POST" }).catch((err) => toast(err.message, true));
           localStorage.setItem("navtark.desk", desk);
         }
-        await saveProfile({ profile: kind, answers, plan: { ...plan, strategies, own: [...keep], applied_at: runsDesks ? Date.now() / 1000 : null } });
+        await saveProfile({ profile: kind, answers, plan: { ...plan, strategies, own: [...keep], extra: [...extra], applied_at: runsDesks ? Date.now() / 1000 : null } });
         toast(runsDesks ? `Plan applied to the ${deskName[desk]}` : "Plan saved. Your recommended strategies are on the Strategies page.");
         location.hash = runsDesks ? "#desk" : "#strategies";
       } catch (err) { toast(err.message, true); e.target.disabled = false; }
