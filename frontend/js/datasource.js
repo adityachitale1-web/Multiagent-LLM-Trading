@@ -1,6 +1,6 @@
 // Live / Demo data control in the top bar, and the Market data panel behind it.
 // Live = prices, candles and the desks' inputs come from a broker's data API (Upstox by default, or
-// Kite); Demo = the synthetic feed. Only admins switch it or log in to a broker (backend/auth.py).
+// Kite); Demo = the synthetic feed. Every signed-in user can switch it and log in to a broker.
 // Nothing here can place a real order: the brokers are used for market data only.
 import { api, $, $$, h, esc, toast, brokerLogin, isPreview } from "./ui.js";
 
@@ -49,7 +49,6 @@ async function switchMode(mode) {
   // the preview page has no server and cannot reach a broker: say so instead of seeming to do nothing
   if (isPreview && mode === "live") return openDataPanel();
   if (mode === modeOf(s)) { if (mode === "live" && !s.live) openDataPanel(); return; }
-  if (!ctx.isAdmin()) return toast("Only an admin (Aditya, Geetanjali or Karan) switches between live and demo prices.", true);
   try {
     const now = await setSource(mode === "demo" ? "demo" : liveSource());
     if (mode === "live" && !now.live) openDataPanel();          // not logged in yet: show how
@@ -59,12 +58,12 @@ async function switchMode(mode) {
 
 const fmtTime = (t) => (t ? new Date(t * 1000).toLocaleString([], { weekday: "short", hour: "2-digit", minute: "2-digit" }) : "");
 
-function brokerCard(k, s, admin) {
+function brokerCard(k, s) {
   const b = s[k] || {}, using = s.live && s.provider === k;
   const state = !b.configured ? `<span class="pill">no keys on this server</span>`
     : b.connected ? `<span class="pill buy">logged in${b.user ? ` as ${esc(b.user)}` : ""} until ${esc(fmtTime(b.expires_at))}</span>`
     : `<span class="pill">keys found · not logged in today</span>`;
-  const btn = !admin || isPreview ? ""
+  const btn = isPreview ? ""
     : !b.configured ? ""
     : b.connected ? `<button class="btn small" data-out="${k}">Log out</button>`
     : `<button class="btn small primary" data-login="${k}">Connect ${NAMES[k]}</button>`;
@@ -90,7 +89,7 @@ export function openDataPanel() {
   bg.onclick = (e) => { if (e.target === bg) close(); };
 
   const draw = () => {
-    const s = ctx.status, admin = ctx.isAdmin(), mode = modeOf(s), pick = s.data_source === "demo" ? liveSource() : s.data_source;
+    const s = ctx.status, mode = modeOf(s), pick = s.data_source === "demo" ? liveSource() : s.data_source;
     const errs = Object.entries(s.data_errors || {});
     const sess = Object.values(s.sessions || {});
     $(".modal", bg).innerHTML = `
@@ -98,13 +97,13 @@ export function openDataPanel() {
       <p class="muted">Paper money only. ${NAMES.upstox} and ${NAMES.kite} are used for prices and candles; no order is ever sent to a broker.</p>
       ${isPreview ? `<div class="notice bad"><b>Live prices cannot run in this preview.</b> It is a page inside Claude with no server, so it cannot reach Upstox or Kite and always shows recorded demo prices. To go live, run the app on your computer:
         <ol style="margin:6px 0 0;padding-left:18px"><li>In a terminal, open the project folder and run <span class="mono">python run.py</span>.</li>
-        <li>Open <span class="mono">http://127.0.0.1:8000</span> and sign in as an admin.</li>
+        <li>Open <span class="mono">http://127.0.0.1:8000</span> and sign in.</li>
         <li>Press <b>Live</b>, choose the broker whose keys are in your <span class="mono">.env</span>, press <b>Connect</b> and log in (once a day).</li></ol></div>` : ""}
       <div class="ds-row" style="margin:12px 0 6px">
-        <div class="seg">${["live", "demo"].map((m) => `<button class="${mode === m ? "on" : ""}" data-mode="${m}" ${admin ? "" : "disabled"}>${m === "live" ? "● Live prices" : "Demo prices"}</button>`).join("")}</div>
+        <div class="seg">${["live", "demo"].map((m) => `<button class="${mode === m ? "on" : ""}" data-mode="${m}">${m === "live" ? "● Live prices" : "Demo prices"}</button>`).join("")}</div>
         <span class="spacer"></span>
         <label class="muted ds-small">Live from
-          <select id="ds-src" ${admin ? "" : "disabled"}>
+          <select id="ds-src">
             ${[["upstox", "Upstox"], ["kite", "Kite"], ["auto", "whichever is logged in"]].map(([v, l]) => `<option value="${v}" ${pick === v ? "selected" : ""}>${l}</option>`).join("")}
           </select></label>
       </div>
@@ -112,10 +111,9 @@ export function openDataPanel() {
         ? `Now: <b>live ${NAMES[s.provider]} prices</b>. Charts, quotes, the AI desks and backtests all use them.`
         : mode === "live" ? `Now: <b>demo prices</b>, waiting for the ${NAMES[wanted(s)] || "broker"} login. Everything switches to live prices as soon as you log in.`
         : `Now: <b>demo prices</b> (synthetic, clearly not real). Press Live prices to use ${NAMES[liveSource()]}.`}</div>
-      ${admin ? "" : `<div class="notice">Only an admin (Aditya, Geetanjali or Karan) switches the data source or logs in to a broker.</div>`}
-      ${brokerCard("upstox", s, admin)}
+      ${brokerCard("upstox", s)}
       ${s.upstox?.configured || isPreview ? "" : SETUP_UPSTOX}
-      ${brokerCard("kite", s, admin)}
+      ${brokerCard("kite", s)}
       ${sess.length ? `<h4 style="margin:14px 0 4px">Exchange hours (Mon to Fri)</h4>
         ${sess.map((x) => `<div class="ds-row ds-small"><span class="dot ${x.open ? "" : "off"}"></span><b>${esc(x.label)}</b><span class="muted">${esc(x.hours)}</span><span class="spacer"></span>${x.open ? '<span class="up">open now</span>' : '<span class="muted">closed now</span>'}</div>`).join("")}
         <p class="muted ds-small">While an exchange is closed, live mode shows its last traded prices and real candles up to the close; prices do not move and paper orders on it wait for the next session. Exchange holidays are not modelled.</p>` : ""}
