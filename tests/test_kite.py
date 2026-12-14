@@ -240,3 +240,20 @@ def test_login_routes(kite, monkeypatch):
         st = c.get("/api/status").json()
         assert st["kite"]["connected"] is True and "secret" not in json.dumps(st) and "tok123" not in json.dumps(st)
         assert c.get("/api/kite/callback", params={"status": "cancelled"}, follow_redirects=False).status_code == 400
+
+
+def test_every_chart_timeframe_uses_kite_intervals_or_builds_them(kite):
+    key = kite.resolve("EQ:RELIANCE")
+    for tf, interval in (("1m", "minute"), ("3m", "3minute"), ("5m", "5minute"), ("15m", "15minute"), ("1h", "60minute"), ("1d", "day")):
+        kite._http.calls.clear()
+        kite.candles(key, tf)
+        assert kite._http.calls and all(f"/738561/{interval}?" in c for c in kite._http.calls), tf
+    kite._http.calls.clear()
+    h4 = kite.candles(key, "4h")                      # Kite has no 4-hour candles: built from 60-minute bars
+    assert all("/738561/60minute?" in c for c in kite._http.calls) and len(h4) >= 2
+    kite._http.calls.clear()
+    d1 = kite.candles(key, "1d")
+    w1 = kite.candles(key, "1w")                      # ...and no weekly candles: built from day bars
+    assert all("/738561/day?" in c for c in kite._http.calls)
+    assert 2 <= len(w1) < len(d1) and w1["time"].is_monotonic_increasing
+    assert w1["high"].max() == d1["high"].max() and w1["close"].iloc[-1] == d1["close"].iloc[-1]

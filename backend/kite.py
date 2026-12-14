@@ -38,6 +38,7 @@ from typing import Any, Callable
 import pandas as pd
 
 from . import config
+from .bars import BUILT_FROM, resample
 from .upstox import IST, _RateLimiter, parse_candles
 
 log = logging.getLogger(__name__)
@@ -46,8 +47,11 @@ API = "https://api.kite.trade"
 LOGIN = "https://kite.zerodha.com/connect/login"
 WS = "wss://ws.kite.trade"
 
-# app timeframe -> (Kite interval, days of history, max days per request)
+# app timeframe -> (Kite interval, days of history, max days per request). Kite has no 4-hour or
+# weekly candles: those are built from 60-minute and daily bars (bars.py).
 TF = {
+    "1m": ("minute", 7, 55),
+    "3m": ("3minute", 20, 95),
     "5m": ("5minute", 30, 90),
     "15m": ("15minute", 60, 180),
     "1h": ("60minute", 365, 380),
@@ -310,6 +314,8 @@ class Kite:
         return parse_candles(d.get("candles", []))
 
     def candles(self, key: str, tf: str) -> pd.DataFrame:
+        if tf not in TF:                                   # 4h and 1w: built from finer bars
+            return resample(self.candles(key, BUILT_FROM[tf]), tf)
         interval, days, chunk = TF[tf]
         meta = self._meta[key]
         # day bars of a commodity future come as one continuous series across expired contracts

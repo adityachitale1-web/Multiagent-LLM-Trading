@@ -1,8 +1,9 @@
-import { api, $, $$, h, esc, inr, num, pct, cls, signed, ago, timeStr, toast, marketIcon, onLive, latestQuotes, makeChart } from "./ui.js";
+import { api, $, $$, h, esc, inr, num, pct, cls, signed, ago, timeStr, toast, marketIcon, onLive, latestQuotes, makeChart, TF_SECONDS, tfLabel } from "./ui.js";
 import { state } from "./app.js";
 
 let sel = localStorage.getItem("navtark.market") || "GOLD";
 let tf = localStorage.getItem("navtark.tf") || "1h";
+if (!TF_SECONDS[tf]) tf = "1h";
 let cls_ = "all";
 // Stocks and indices trade in quantity (shares); commodities and forex trade in lots.
 const qtyName = (m) => (m.asset_class === "equities" ? "Quantity" : "Lot size");
@@ -23,7 +24,7 @@ export async function renderTrade(view, arg) {
       <div class="panel mhead" id="mhead"></div>
       <div class="panel chartwrap">
         <div class="chart-tools">
-          <div class="tabs" id="tftabs">${state.timeframes.map((t) => `<button class="tab ${t === tf ? "active" : ""}" data-tf="${t}">${t}</button>`).join("")}</div>
+          <div class="tabs" id="tftabs">${state.timeframes.map((t) => `<button class="tab ${t === tf ? "active" : ""}" data-tf="${t}">${tfLabel(t)}</button>`).join("")}</div>
           <span class="spacer" style="flex:1"></span>
           <label class="muted"><input type="checkbox" id="ov-sma" checked /> SMA 20/50</label>
           <label class="muted"><input type="checkbox" id="ov-trades" checked /> My trades</label>
@@ -54,6 +55,7 @@ export async function renderTrade(view, arg) {
   const sma20 = chart.addLineSeries({ color: "#6c7bff", lineWidth: 1, priceLineVisible: false, lastValueVisible: false });
   const sma50 = chart.addLineSeries({ color: "#f5b942", lineWidth: 1, priceLineVisible: false, lastValueVisible: false });
   let bars = [];
+  let lastTick = null;     // the last streamed price, so a stale price after the close opens no new bar
   let quotes = {};
   let bottomTab = "positions";
   let account = "manual";
@@ -102,6 +104,7 @@ export async function renderTrade(view, arg) {
     const d = await api(`/api/candles/${sel}?tf=${tf}&limit=700`);
     bars = d.candles.map((c) => ({ time: c.time, open: c.open, high: c.high, low: c.low, close: c.close }));
     candles.setData(bars);
+    lastTick = bars.length ? bars[bars.length - 1].close : null;
     $("#srcchip").textContent = { kite: "Kite live", upstox: "Upstox live" }[d.source] || "Demo data";
     const sma = (n) => bars.map((b, i) => i < n - 1 ? null : { time: b.time, value: bars.slice(i - n + 1, i + 1).reduce((s, x) => s + x.close, 0) / n }).filter(Boolean);
     const show = $("#ov-sma").checked;
@@ -112,8 +115,8 @@ export async function renderTrade(view, arg) {
   async function drawMarkers() {
     if (!$("#ov-trades").checked) { candles.setMarkers([]); return; }
     const a = await api(`/api/account/${account}`);
-    const step = { "5m": 300, "15m": 900, "1h": 3600, "1d": 86400 }[tf];
-    const snap = (t) => Math.floor(t / step) * step;
+    // a trade belongs to the last bar that opened at or before it (4h and 1W bars are not clock-aligned)
+    const snap = (t) => { let b = -1; for (const x of bars) { if (x.time > t) break; b = x.time; } return b; };
     const mk = [];
     a.positions.filter((p) => p.market === sel).forEach((p) => mk.push({ time: snap(p.opened_at), position: p.qty > 0 ? "belowBar" : "aboveBar", color: p.qty > 0 ? "#22c79a" : "#ff5c7a", shape: p.qty > 0 ? "arrowUp" : "arrowDown", text: (p.qty > 0 ? "BUY " : "SELL ") + Math.abs(p.qty) }));
     a.history.filter((x) => x.market === sel).slice(0, 30).forEach((x) => mk.push({ time: snap(x.closed_at), position: "aboveBar", color: "#8b90b8", shape: "circle", text: "exit " + inr(x.pnl_inr) }));
@@ -239,11 +242,20 @@ export async function renderTrade(view, arg) {
       ev.quotes.forEach((q) => (quotes[q.id] = q));
       const q = quotes[sel];
       if (q && bars.length) {
-        const last = bars[bars.length - 1];
-        const upd = { ...last, close: q.price, high: Math.max(last.high, q.price), low: Math.min(last.low, q.price) };
-        bars[bars.length - 1] = upd;
-        candles.update(upd);
+        const last = bars[bars.length - 1], step = TF_SECONDS[tf], now = Math.floor(Date.now() / 1000);
+        // On 1m to 1h charts a new bar opens when its time comes and the price has moved (a stale price
+        // after the close opens nothing). 4h, 1D and 1W bars follow sessions, so the minute reload opens them.
+        if (step <= 3600 && now >= last.time + step && q.price !== lastTick) {
+          const bar = { time: last.time + Math.floor((now - last.time) / step) * step, open: last.close, high: Math.max(last.close, q.price), low: Math.min(last.close, q.price), close: q.price };
+          bars.push(bar);
+          candles.update(bar);
+        } else {
+          const upd = { ...last, close: q.price, high: Math.max(last.high, q.price), low: Math.min(last.low, q.price) };
+          bars[bars.length - 1] = upd;
+          candles.update(upd);
+        }
       }
+      lastTick = q?.price;
       drawHead(); drawList();
     }
     if (ev.type === "broker_event" || ev.type === "decision") { drawBottom(); drawMarkers(); }

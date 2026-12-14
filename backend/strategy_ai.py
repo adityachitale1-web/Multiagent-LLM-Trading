@@ -112,6 +112,10 @@ _TF_PATTERNS = [
     ("15m", r"\b15[- ]?(?:minute|min|m)s?\b[- ]?(?:candle|bar|chart|timeframe)"),
     ("1h", r"\bhourly\b|\b(?:1|one)[- ]?(?:hour|hr|h)\b[- ]?(?:candle|bar|chart|timeframe)|\b60[- ]?(?:minute|min)s?\b[- ]?(?:candle|bar|chart|timeframe)"),
     ("1d", r"\bdaily\b[- ]?(?:candle|bar|chart|timeframe|close)|\b(?:1|one)[- ]?day\b[- ]?(?:candle|bar|chart|timeframe)|\bend of day\b"),
+    ("1m", r"\b(?:1|one)[- ]?(?:minute|min|m)s?\b[- ]?(?:candle|bar|chart|timeframe)"),
+    ("3m", r"\b(?:3|three)[- ]?(?:minute|min|m)s?\b[- ]?(?:candle|bar|chart|timeframe)"),
+    ("4h", r"\b(?:4|four)[- ]?(?:hour|hr|h)s?\b[- ]?(?:candle|bar|chart|timeframe)"),
+    ("1w", r"\bweekly\b[- ]?(?:candle|bar|chart|timeframe|close)|\b(?:1|one)[- ]?week\b[- ]?(?:candle|bar|chart|timeframe)"),
 ]
 
 

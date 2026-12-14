@@ -32,7 +32,7 @@ from backend.news import NEWS  # noqa: E402
 from backend.store import STRATEGIES  # noqa: E402
 from backend.strategies import READY_TEMPLATES  # noqa: E402
 
-LIMIT = {"5m": 600, "15m": 600, "1h": 900, "1d": 1500}     # bars kept per timeframe (page size)
+LIMIT = {"1m": 600, "3m": 600, "5m": 600, "15m": 600, "1h": 900, "4h": 900, "1d": 1500, "1w": 520}     # bars kept per timeframe (page size)
 
 
 async def record_desks():

@@ -11,6 +11,10 @@ const TF_PATTERNS = [
   ["15m", /\b15[- ]?(?:minute|min|m)s?\b[- ]?(?:candle|bar|chart|timeframe)/],
   ["1h", /\bhourly\b|\b(?:1|one)[- ]?(?:hour|hr|h)\b[- ]?(?:candle|bar|chart|timeframe)|\b60[- ]?(?:minute|min)s?\b[- ]?(?:candle|bar|chart|timeframe)/],
   ["1d", /\bdaily\b[- ]?(?:candle|bar|chart|timeframe|close)|\b(?:1|one)[- ]?day\b[- ]?(?:candle|bar|chart|timeframe)|\bend of day\b/],
+  ["1m", /\b(?:1|one)[- ]?(?:minute|min|m)s?\b[- ]?(?:candle|bar|chart|timeframe)/],
+  ["3m", /\b(?:3|three)[- ]?(?:minute|min|m)s?\b[- ]?(?:candle|bar|chart|timeframe)/],
+  ["4h", /\b(?:4|four)[- ]?(?:hour|hr|h)s?\b[- ]?(?:candle|bar|chart|timeframe)/],
+  ["1w", /\bweekly\b[- ]?(?:candle|bar|chart|timeframe|close)|\b(?:1|one)[- ]?week\b[- ]?(?:candle|bar|chart|timeframe)/],
 ];
 const MARKET_ALIASES = { NIFTY50: ["nifty"], BANKNIFTY: ["bank nifty"], CRUDEOIL: ["crude"], SBIN: ["sbi"], BHARTIARTL: ["airtel"] };
 const reEscape = (w) => w.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
