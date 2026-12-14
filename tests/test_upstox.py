@@ -206,7 +206,8 @@ def test_status_has_sessions_and_switch_is_admin_only():
     from backend import auth
     from backend.feed import FEED
     assert set(FEED.sessions()) == {"equities", "forex", "commodities"}
-    assert auth.needs_admin("POST", "/api/data/source")
+    assert not auth.needs_admin("POST", "/api/data/source")         # live data is open to every user
+    assert not auth.needs_admin("GET", "/api/upstox/login") and not auth.needs_admin("GET", "/api/kite/login")
 
 
 def test_data_source_endpoint(monkeypatch, tmp_path):

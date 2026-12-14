@@ -403,7 +403,7 @@ const ADMIN_ONLY = [
   ["POST", /^\/api\/providers$/], ["POST", /^\/api\/account\/[^/]+\/reset$/],
   ["POST", /^\/api\/account\/(?!manual$)[^/]+\/close-all$/], ["POST", /^\/api\/positions\/(?!manual\/)[^/]+\/.+$/],
   ["DELETE", /^\/api\/orders\/(?!manual\/)[^/]+\/.+$/], ["POST", /^\/api\/desk\/[^/]+\/settings$/],
-  ["GET", /^\/api\/admin(\/.*)?$/], ["POST", /^\/api\/admin(\/.*)?$/], ["POST", /^\/api\/data\/source$/],
+  ["GET", /^\/api\/admin(\/.*)?$/], ["POST", /^\/api\/admin(\/.*)?$/]
 ];
 const previewStatus = () => ({ ...D.status, data_source: store("navtark_demo_source") || "demo", preview: true, live: false, provider: "demo",
   kite: { configured: false, connected: false }, upstox: { configured: false, connected: false }, data_errors: {}, sessions: sessionsNow() });
