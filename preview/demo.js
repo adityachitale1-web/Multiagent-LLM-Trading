@@ -402,7 +402,7 @@ const ADMINS = { aditya: "Aditya Chitale", geetanjali: "Geetanjali Dwivedi", kar
 const ADMIN_ONLY = [
   ["POST", /^\/api\/providers$/], ["POST", /^\/api\/account\/[^/]+\/reset$/],
   ["POST", /^\/api\/account\/(?!manual$)[^/]+\/close-all$/], ["POST", /^\/api\/positions\/(?!manual\/)[^/]+\/.+$/],
-  ["DELETE", /^\/api\/orders\/(?!manual\/)[^/]+\/.+$/], ["POST", /^\/api\/desk\/[^/]+\/(settings|pause|stop|run)$/],
+  ["DELETE", /^\/api\/orders\/(?!manual\/)[^/]+\/.+$/], ["POST", /^\/api\/desk\/[^/]+\/settings$/],
   ["GET", /^\/api\/admin(\/.*)?$/], ["POST", /^\/api\/admin(\/.*)?$/],
 ];
 const store = (k, v) => (v === undefined ? JSON.parse(localStorage.getItem(k) || "null") : localStorage.setItem(k, JSON.stringify(v)));

@@ -46,9 +46,9 @@ export async function renderDesk(view) {
     <span class="chip mono" id="dk-clock">--:--</span>
     <span style="flex:1"></span>
     <button class="btn good" id="dk-start">▶ Start</button>
-    <button class="btn admin-only" id="dk-pause">❚❚ Pause</button>
-    <button class="btn bad admin-only" id="dk-stop" title="Pause and close every position of this desk">■ Stop</button>
-    <button class="btn admin-only" id="dk-run" title="Run one decision cycle on every desk market now">⚡ Run now</button>
+    <button class="btn" id="dk-pause">❚❚ Pause</button>
+    <button class="btn bad" id="dk-stop" title="Pause and close every position of this desk">■ Stop</button>
+    <button class="btn" id="dk-run" title="Run one decision cycle on every desk market now">⚡ Run now</button>
     <button class="btn" id="dk-setup">Setup</button>
     <button class="btn" id="dk-strats">Strategies</button>
     <button class="btn primary" id="dk-ask" title="Describe your strategy in your own words; Claude writes the rules and puts them on this desk">✦ Ask Claude</button>
@@ -310,11 +310,11 @@ ${mode === "hybrid" ? `  weights θ        ${n(`LLM ${s.weights.llm} · algo ${s
   }
 
   // ------------------------------------------------------------ controls
-  // With sign-in on, every user can start a desk; pausing, stopping, running a cycle and the setup are
-  // left to the admins (backend/auth.py), so say so where those buttons would be.
+  // With sign-in on, every user can start, pause, stop and run the desks; changing a desk's setup is
+  // left to the admins (backend/auth.py), so say so where that button would be.
   if (state.user && state.user.role !== "admin") {
     $("#dk-setup").hidden = true;
-    $("#dk-strats").after(h(`<span class="dk-adminnote" title="The desks are shared by every user">🔒 Pause, Stop, Run now and desk setup are managed by the administrators</span>`));
+    $("#dk-strats").after(h(`<span class="dk-adminnote" title="The desks are shared by every user">🔒 Desk setup is managed by the administrators</span>`));
   }
   // what the profile does not include (see profile.js)
   if (!can("algo_desk")) $('#modetabs button[data-m="algo"]').hidden = true;

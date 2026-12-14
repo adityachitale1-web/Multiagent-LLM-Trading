@@ -59,7 +59,7 @@ ADMIN_ONLY = [
     ("POST", r"/api/account/(?!manual$)[^/]+/close-all"),   # the desks' own positions
     ("POST", r"/api/positions/(?!manual/)[^/]+/.+"),
     ("DELETE", r"/api/orders/(?!manual/)[^/]+/.+"),
-    ("POST", r"/api/desk/[^/]+/(settings|pause|stop|run)"),   # the autonomous desks (Start is open to everyone)
+    ("POST", r"/api/desk/[^/]+/settings"),   # a desk's setup; start, pause, stop and run are open to every user
     ("GET", r"/api/admin(/.*)?"),
     ("POST", r"/api/admin(/.*)?"),
 ]

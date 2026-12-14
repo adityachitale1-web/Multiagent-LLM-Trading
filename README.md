@@ -167,7 +167,7 @@ that choice is stored with the account (only an admin can change it later, on th
 - **Admins**: Aditya Chitale, Geetanjali Dwivedi and Karan Baid. They sign in with a username
   (`aditya`, `geetanjali`, `karan`) and a password, or with Google once their Google address is on the
   admin list. Only admins can connect Kite or Upstox, switch the agents' models, reset paper accounts,
-  pause, stop, run or reconfigure the AI desks (anyone signed in can press Start), trade the desks' accounts, and open the **Admin** page
+  reconfigure the AI desks (anyone signed in can start, pause, stop and run them), trade the desks' accounts, and open the **Admin** page
   (who has signed in, and their profile).
 - **Everyone else** signs in with Google and gets the trader role: the Trade page with their paper
   account, strategies, backtests, results and Ask Claude.
