@@ -187,15 +187,19 @@ def weekly(account: str | None = None) -> list[dict]:
     return sorted(out, key=lambda s: (s["week"], s["account"]), reverse=True)
 
 
+def _inr(x: float) -> str:
+    return f"{'-' if x < 0 else ''}₹{abs(x):,.0f}"
+
+
 def summary(s: dict) -> str:
     parts = [f"{s['trades']} trade{'s' if s['trades'] != 1 else ''}, {s['wins']} winner{'s' if s['wins'] != 1 else ''} "
-             f"({s['win_rate_pct']:.0f}%), net ₹{s['pnl_inr']:,.0f}."]
+             f"({s['win_rate_pct']:.0f}%), net {_inr(s['pnl_inr'])}."]
     if s["profit_factor"] is not None:
         parts.append(f"Profit factor {s['profit_factor']:.2f}" + (f", average {s['avg_r']:+.2f}R." if s["avg_r"] is not None else "."))
     if s["mistakes"]:
         top, n = next(iter(s["mistakes"].items()))
-        parts.append(f"Most frequent mistake: {top.replace('_', ' ')} ({n}x, those trades netted ₹{s['mistake_pnl_inr'][top]:,.0f}).")
+        parts.append(f"Most frequent mistake: {top.replace('_', ' ')} ({n}x, those trades netted {_inr(s['mistake_pnl_inr'][top])}).")
     else:
         parts.append("No mistake tags this week.")
-    parts.append(f"Best {s['best']['market']} ₹{s['best']['pnl_inr']:,.0f}; worst {s['worst']['market']} ₹{s['worst']['pnl_inr']:,.0f}.")
+    parts.append(f"Best {s['best']['market']} {_inr(s['best']['pnl_inr'])}; worst {s['worst']['market']} {_inr(s['worst']['pnl_inr'])}.")
     return " ".join(parts)

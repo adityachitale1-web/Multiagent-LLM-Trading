@@ -3,11 +3,12 @@ import { renderTrade } from "./trade.js";
 import { renderDesk } from "./desk.js";
 import { renderStrategies } from "./strategies.js";
 import { renderResults } from "./results.js";
+import { renderOversight } from "./oversight.js";
 import { mountChat } from "./chat.js";
 
 export const state = { markets: [], byId: {}, status: {} };
 
-const routes = { trade: renderTrade, desk: renderDesk, strategies: renderStrategies, results: renderResults };
+const routes = { trade: renderTrade, desk: renderDesk, strategies: renderStrategies, results: renderResults, oversight: renderOversight };
 let cleanup = null;
 
 async function route() {
