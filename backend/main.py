@@ -5,14 +5,14 @@ import asyncio
 import html
 import logging
 from contextlib import asynccontextmanager
-from urllib.parse import parse_qs, urlsplit
+from urllib.parse import parse_qs, urlencode, urlsplit
 
-from fastapi import FastAPI, HTTPException, WebSocket, WebSocketDisconnect
-from fastapi.responses import FileResponse, HTMLResponse, RedirectResponse
+from fastapi import FastAPI, HTTPException, Request, WebSocket, WebSocketDisconnect
+from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, RedirectResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
-from . import backtest, chat, config, llm, strategy_ai, tracing, tuner
+from . import auth, backtest, chat, config, llm, strategy_ai, tracing, tuner
 from .broker import ACCOUNTS, BROKER, BrokerError
 from .costs import round_trip_bps
 from .desk import BUS, DEFAULT_SETTINGS, DESKS, runner
@@ -42,6 +42,112 @@ FRONT = config.ROOT / "frontend"
 
 def _err(e: Exception, code: int = 400):
     raise HTTPException(status_code=code, detail=str(e))
+
+
+# ------------------------------------------------------------------ sign-in (backend/auth.py)
+@app.middleware("http")
+async def require_sign_in(request: Request, call_next):
+    """Every /api call needs a signed-in user (request.state.user); some need an admin (auth.ADMIN_ONLY)."""
+    path = request.url.path
+    request.state.user = auth.user_of(request)
+    if (path.startswith("/api/") or path.startswith("/kite/")) and not auth.is_public(path):
+        user = request.state.user
+        if not user:
+            return JSONResponse({"detail": "Please sign in first.", "sign_in": True}, status_code=401)
+        if user["role"] != "admin" and auth.needs_admin(request.method, path):
+            return JSONResponse({"detail": "Only admins can do this. Ask Aditya, Geetanjali or Karan."}, status_code=403)
+    return await call_next(request)
+
+
+def _set_session(resp, request: Request, user: dict):
+    resp.set_cookie(auth.COOKIE, auth.session_token(user), max_age=auth.SESSION_DAYS * 86400, httponly=True,
+                    samesite="lax", secure=request.url.scheme == "https", path="/")
+    return resp
+
+
+@app.get("/api/auth/me")
+def auth_me(request: Request):
+    """Who is signed in (None if nobody), and which sign-in methods this app offers."""
+    return {"user": request.state.user, "auth": auth.public_settings()}
+
+
+class LoginIn(BaseModel):
+    username: str
+    password: str
+    profile: str | None = None
+
+
+@app.post("/api/auth/login")
+def auth_login(b: LoginIn, request: Request):
+    try:
+        user = auth.admin_login(b.username, b.password, b.profile)
+    except auth.AuthError as e:
+        return JSONResponse({"detail": str(e)}, status_code=401)
+    return _set_session(JSONResponse({"user": user}), request, user)
+
+
+@app.post("/api/auth/logout")
+def auth_logout():
+    resp = JSONResponse({"ok": True})
+    resp.delete_cookie(auth.COOKIE, path="/")
+    return resp
+
+
+class ProfileIn(BaseModel):
+    profile: str
+
+
+@app.post("/api/auth/profile")
+def auth_profile(b: ProfileIn, request: Request):
+    """Pick retail trader or institutional player (once; after that an admin changes it)."""
+    user = request.state.user or _err(PermissionError("Please sign in first."), 401)
+    try:
+        user = {**user, "profile": auth.set_profile(user["id"], b.profile)}
+    except auth.AuthError as e:
+        _err(e)
+    resp = JSONResponse({"user": user})
+    return _set_session(resp, request, user) if auth.enabled() else resp
+
+
+@app.get("/auth/google/start")
+def google_start(profile: str = "", next: str = "/"):
+    try:
+        return RedirectResponse(auth.google_login_url(next, profile if profile in auth.PROFILES else None))
+    except auth.AuthError as e:
+        return RedirectResponse("/?" + urlencode({"login_error": str(e)}))
+
+
+@app.get("/auth/google/callback")
+async def google_callback(request: Request, code: str = "", state: str = "", error: str = ""):
+    if error or not code:
+        return RedirectResponse("/?" + urlencode({"login_error": "Google sign-in was cancelled." if error == "access_denied"
+                                                  else f"Google sign-in failed ({error or 'no code'})."}))
+    try:
+        user, nxt = await auth.google_finish(code, state)
+    except auth.AuthError as e:
+        return RedirectResponse("/?" + urlencode({"login_error": str(e)}))
+    return _set_session(RedirectResponse(nxt or "/"), request, user)
+
+
+@app.get("/api/admin/users")
+def admin_users():
+    """Everyone who has signed in (admins only)."""
+    return {"users": auth.list_users(), "admins": auth.public_settings()["admins"],
+            "admin_emails_set": len(auth.admin_emails())}
+
+
+class AdminProfileIn(BaseModel):
+    id: str
+    profile: str
+
+
+@app.post("/api/admin/users/profile")
+def admin_set_profile(b: AdminProfileIn):
+    try:
+        auth.set_profile(b.id, b.profile, force=True)
+    except auth.AuthError as e:
+        _err(e)
+    return {"users": auth.list_users()}
 
 
 # ------------------------------------------------------------------ markets & data
@@ -226,7 +332,9 @@ class OrderIn(BaseModel):
 
 
 @app.post("/api/orders")
-async def place_order(o: OrderIn):
+async def place_order(o: OrderIn, request: Request):
+    if o.account != "manual" and (request.state.user or {}).get("role") != "admin":
+        _err(PermissionError("Only admins can place orders for the AI desks' accounts."), 403)
     try:
         get(o.market)
         if o.side not in ("buy", "sell"):
@@ -474,6 +582,9 @@ def login_url(provider: str):
 
 @app.websocket("/ws")
 async def ws(sock: WebSocket):
+    if not auth.user_of(sock):
+        await sock.close(code=4401)
+        return
     await sock.accept()
     q = BUS.subscribe()
     try:

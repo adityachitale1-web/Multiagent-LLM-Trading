@@ -42,10 +42,10 @@ export async function renderDesk(view) {
     <span class="statuspill" id="dk-status">—</span>
     <span class="chip mono" id="dk-clock">--:--</span>
     <span style="flex:1"></span>
-    <button class="btn good" id="dk-start">▶ Start</button>
-    <button class="btn" id="dk-pause">❚❚ Pause</button>
-    <button class="btn bad" id="dk-stop" title="Pause and close every position of this desk">■ Stop</button>
-    <button class="btn" id="dk-run" title="Run one decision cycle on every desk market now">⚡ Run now</button>
+    <button class="btn good admin-only" id="dk-start">▶ Start</button>
+    <button class="btn admin-only" id="dk-pause">❚❚ Pause</button>
+    <button class="btn bad admin-only" id="dk-stop" title="Pause and close every position of this desk">■ Stop</button>
+    <button class="btn admin-only" id="dk-run" title="Run one decision cycle on every desk market now">⚡ Run now</button>
     <button class="btn" id="dk-setup">Setup</button>
     <button class="btn" id="dk-strats">Strategies</button>
     <button class="btn primary" id="dk-ask" title="Describe your strategy in your own words; Claude writes the rules and puts them on this desk">✦ Ask Claude</button>

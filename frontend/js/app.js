@@ -4,10 +4,15 @@ import { renderDesk } from "./desk.js";
 import { renderStrategies } from "./strategies.js";
 import { renderResults } from "./results.js";
 import { mountChat } from "./chat.js";
+import { renderSignIn, renderChooseProfile, mountUserMenu, renderAdmin } from "./auth.js";
 
-export const state = { markets: [], byId: {}, status: {} };
+// state.user: the signed-in user {id, name, email, role: "admin"|"trader", provider, profile: "retail"|"institutional"|null}.
+// It is also sent as the "navtark:user" window event once known (backend/auth.py has the details).
+export const state = { markets: [], byId: {}, status: {}, user: null };
+export const isAdmin = () => state.user?.role === "admin";
 
-const routes = { trade: renderTrade, desk: renderDesk, strategies: renderStrategies, results: renderResults };
+const routes = { trade: renderTrade, desk: renderDesk, strategies: renderStrategies, results: renderResults,
+  admin: (view) => (isAdmin() ? renderAdmin(view) : renderTrade(view)) };
 let cleanup = null;
 
 async function route() {
@@ -50,10 +55,24 @@ function drawDataChip(s) {
       + (onDemo ? `\nNo live data for: ${Object.keys(s.data_errors).join(", ")}` : "")
     : next ? `Click to log in to ${PROVIDERS[next]} (needed once a day)` + err(s[next])
     : "Run python connect_kite.py (or put KITE_API_KEY and KITE_API_SECRET in .env), restart, then click here";
-  chip.onclick = () => { if (!live && next && s.data_source !== "demo") brokerLogin(next).catch((e) => toast(e.message, true)); };
+  if (!live && next && !isAdmin()) { chip.style.cursor = "default"; chip.title = "Live prices are connected by an admin (Aditya, Geetanjali or Karan)."; }
+  chip.onclick = () => { if (!live && next && s.data_source !== "demo" && isAdmin()) brokerLogin(next).catch((e) => toast(e.message, true)); };
+}
+
+async function signIn() {
+  const me = await api("/api/auth/me");
+  const error = new URLSearchParams(location.search).get("login_error") || "";
+  if (error) history.replaceState(null, "", location.pathname + location.hash);
+  if (me.auth.enabled && !me.user) { renderSignIn(me.auth, error); return null; }
+  if (me.auth.enabled && !me.user.profile) { renderChooseProfile(me.user); return null; }
+  state.user = me.user;
+  mountUserMenu(me.user, me.auth.enabled);
+  window.dispatchEvent(new CustomEvent("navtark:user", { detail: me.user }));
+  return me.user;
 }
 
 (async function init() {
+  if (!(await signIn())) return;
   const m = await api("/api/markets");
   state.markets = m.markets;
   state.timeframes = m.timeframes;

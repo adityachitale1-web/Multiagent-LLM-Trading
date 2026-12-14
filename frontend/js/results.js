@@ -7,7 +7,7 @@ export async function renderResults(view) {
   const accts = Object.fromEntries(await Promise.all(Object.keys(names).map(async (n) => [n, await api(`/api/account/${n}`)])));
   view.innerHTML = `
     <div class="accgrid">${Object.entries(accts).map(([n, a]) => `<div class="panel panel-b">
-      <div class="kv"><b style="color:${colors[n]}">${names[n]}</b><button class="btn small" data-reset="${n}">Reset</button></div>
+      <div class="kv"><b style="color:${colors[n]}">${names[n]}</b><button class="btn small admin-only" data-reset="${n}">Reset</button></div>
       <div style="font-size:24px;font-weight:800" class="mono ${cls(a.equity - a.starting_capital)}">${inr(a.equity)}</div>
       <div class="kv">Return<b class="${cls(a.return_pct)}">${pct(a.return_pct)}</b></div>
       <div class="kv">Closed trades<b>${a.wins + a.losses} (${a.wins}W / ${a.losses}L)</b></div>
