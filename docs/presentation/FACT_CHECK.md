@@ -1,6 +1,6 @@
 # Deck fact check: Navtark Glass Box Trading Desk (v2)
 
-Checked on 15 Dec 2026 against `main` (after PR 16, chart timeframes) and the open PR 17 (trained models).
+Checked on 15 Dec 2026 against `main` after PR 16 (chart timeframes) and PR 17 (trained models), 169 tests passing.
 The deck is `Navtark_Glass_Box_Trading_Desk_v2_AI_and_Data.pptx` in this folder: 21 visible slides, plus the
 three original results, synthesis and roadmap slides kept as hidden slides.
 
@@ -26,7 +26,8 @@ three original results, synthesis and roadmap slides kept as hidden slides.
 - Live Kite and Upstox feeds: built, never run against a real account (needs a paid Kite Connect plan or an Upstox app and a daily login).
 - Claude agents (Opus 5.5 for COS, Haiku 5.5 for analysts and debate): wired with routing, but every result in the deck comes from the offline rule agents.
 - Google sign-in: built; needs the Google OAuth client and admin addresses to be set before it works.
-- XGBoost, LSTM and RL blend (PR 17, not merged when checked): on demo data, 43 to 56% out-of-sample accuracy, about the majority baseline. No edge shown.
+- XGBoost, LSTM and RL blend (PR 17, on by default): on demo data, 43 to 56% out-of-sample accuracy, about the majority baseline. No edge shown.
+- Slide 7's COS formula is the fixed blend, which applies when the trained models are switched off. With them on (the default), an RL agent sets the weights on QUANT, XGBoost, TECH and the LSTM; slide 11 shows that version.
 - Economic calendar feed (Forex Factory) and Google News: the official dates are built in; the live feeds were not reachable from the test environment.
 
 ## Avoid saying
